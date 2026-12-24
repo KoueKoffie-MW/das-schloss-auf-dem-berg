@@ -1,0 +1,2231 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Schloss
+{
+    /// <summary>
+    /// Core 3D Captain Toad Fairytale Diorama engine for Unity 6 URP.
+    /// - Reuses cached materials/textures across island switches (zero GPU memory leaks).
+    /// - Ansunet rides both Slide Blocks AND Pink Petal Elevators (zero stranding!).
+    /// - Rainbow Drawbridges playfully bounce instead of folding out from under Ansunet.
+    /// - Unreachable taps & Fairy Hint highlight the actual switch/block/elevator needed.
+    /// - Anchored sine animations (zero framerate-dependent drift).
+    /// </summary>
+    public class DioramaGameController : MonoBehaviour
+    {
+        public const float StepH = 0.72f;
+        private const string SaveKey = "das_schloss_unity_v1";
+
+        public event Action<HudSnapshot> OnHudUpdated;
+        public event Action<OutfitId> OnOutfitUnlocked;
+        public event Action OnOpenDollhouse;
+
+        [SerializeField] private DioramaAudio _audio;
+        [SerializeField] private DioramaCameraRig _camRig;
+        [SerializeField] private Light _sunLight;
+        [SerializeField] private Camera _mainCam;
+
+        public DioramaAudio Audio => _audio;
+        public DioramaCameraRig CamRig => _camRig;
+
+        public bool Started { get; private set; }
+        public bool DollhouseOpen { get; private set; }
+        public bool ModalOpen { get; set; }
+
+        private DioramaId _currentId = DioramaId.RoseFountain;
+        private DioramaData _data;
+        private readonly HashSet<OutfitId> _unlockedOutfits = new HashSet<OutfitId> { OutfitId.starter };
+        private OutfitId _equippedOutfit = OutfitId.starter;
+        private readonly HashSet<string> _openedChests = new HashSet<string>();
+        private readonly HashSet<string> _collectedRoses = new HashSet<string>();
+        private readonly HashSet<string> _pluckedPatches = new HashSet<string>();
+        private readonly HashSet<DioramaId> _completedDioramas = new HashSet<DioramaId>();
+        private TimeOfDay _timeOfDay = TimeOfDay.Morning;
+        private bool _freeRoam;
+
+        // Cached shared GPU assets (created once, never leaked!)
+        private readonly Dictionary<TileKind, Material> _tileMats = new Dictionary<TileKind, Material>();
+        private readonly Dictionary<string, Texture2D> _spriteTexCache = new Dictionary<string, Texture2D>();
+        private readonly Dictionary<string, Texture2D> _walkTexCache = new Dictionary<string, Texture2D>();
+        private Material _cliffMat;
+        private Material _cliffAccentMat;
+        private Material _plinthMat;
+        private Material _stepMat;
+        private Material _goldMat;
+        private Material _cloudMat;
+        private Material _waterfallSheetMat;
+        private Material _waterfallDropMat;
+        private Material _bubbleMat;
+        private Texture2D _shadowTex;
+        private Material _shadowMat;
+        private Material _skyMat;
+
+        private Transform _islandRoot;
+        private Transform _worldRoot;
+        private Transform _fxRoot;
+        private Transform _cloudRoot;
+        private Transform _starRoot;
+        private Light _wandLight;
+
+        // Runtime lookups
+        private class SlideRt { public SlideBlockData def; public GameObject go; public float t, targetT; public Renderer glow; public float hintTimer; }
+        private class ElevRt  { public ElevatorData def; public GameObject platform; public Transform wheelHub; public float t, targetT, spinTimer, hintTimer; }
+        private class BridgeRt { public BridgeData def; public List<GameObject> slats = new List<GameObject>(); public Transform wheelHub; public float t, targetT, spinTimer, hintTimer; }
+        private class ChestRt { public ChestData def; public GameObject go; public Renderer spriteRend; public GameObject halo; public GameObject crown; public float crownBaseY; }
+        private class CreatureRt { public CreatureData def; public Transform spriteTr; public float baseY, phase, reactTimer; }
+        private class PropRt { public PropData def; public Transform tr; public float shakeTimer; }
+        private class BubbleRt { public Transform tr; public float x, y, z, speedY, phase; }
+        private class DropRt { public Transform tr; public float bx, bz, topY, botY, t, speed, off; public RampDir face; }
+        private class ParticleRt { public Transform tr; public Renderer rend; public Vector3 vel; public float age, life, baseScale, gravity, spin; public Color color; }
+        private class CloudRt { public Transform tr; public float angle, radius, y, speed, phase; }
+
+        private readonly Dictionary<string, SlideRt> _slides = new Dictionary<string, SlideRt>();
+        private readonly Dictionary<string, ElevRt> _elevs = new Dictionary<string, ElevRt>();
+        private readonly Dictionary<string, BridgeRt> _bridges = new Dictionary<string, BridgeRt>();
+        private readonly Dictionary<string, GameObject> _plucks = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, GameObject> _roses = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, ChestRt> _chests = new Dictionary<string, ChestRt>();
+        private readonly Dictionary<string, CreatureRt> _creatures = new Dictionary<string, CreatureRt>();
+        private readonly Dictionary<string, PropRt> _props = new Dictionary<string, PropRt>();
+        private readonly List<Light> _lanternLights = new List<Light>();
+        private readonly List<Transform> _castleFlags = new List<Transform>();
+        private readonly List<BubbleRt> _bubbles = new List<BubbleRt>();
+        private readonly List<DropRt> _drops = new List<DropRt>();
+        private readonly List<ParticleRt> _particles = new List<ParticleRt>();
+        private readonly List<CloudRt> _clouds = new List<CloudRt>();
+        private readonly List<Renderer> _starRends = new List<Renderer>();
+
+        private Transform _tapRing;
+        private Renderer _tapRingRend;
+        private float _tapRingTimer;
+
+        private GameObject _fairyOrb;
+        private Vector3 _fairyTarget;
+        private bool _fairyActive;
+        private float _fairyTimer;
+
+        // Characters (2.5D upright cylindrical billboards)
+        private GameObject _playerGroup;
+        private GameObject _playerQuad;
+        private Material _playerMat;
+        private string _lastPlayerKey = "";
+        private float _px, _pz, _pElev = 1f, _pDirX, _pDirZ = 1f, _walkPhase, _twirlTimer;
+        private bool _pMoving;
+        private readonly List<Vector2Int> _path = new List<Vector2Int>();
+        private string _ridingElevId;
+        private string _ridingSlideId;
+        private HitInfo? _pendingAction;
+
+        private GameObject _hobbiGroup;
+        private GameObject _hobbiQuad;
+        private Material _hobbiMat;
+        private string _lastHobbiKey = "";
+        private float _hx, _hz, _hElev = 1f, _hDirX, _hDirZ = 1f, _hopPhase, _hobbiHappyTimer;
+
+        private int _bubbleStreak;
+        private float _lastBubblePopTime;
+        private int _marimbaIdx;
+        private float _castleCooldown;
+        private bool _initialized;
+
+        public void InjectReferences(DioramaAudio audio, DioramaCameraRig camRig, Light sunLight, Camera mainCam)
+        {
+            _audio = audio;
+            _camRig = camRig;
+            _sunLight = sunLight;
+            _mainCam = mainCam;
+        }
+
+        private void Awake()
+        {
+            EnsureInitialized();
+        }
+
+        public void EnsureInitialized()
+        {
+            if (_initialized) return;
+            _initialized = true;
+
+            if (_audio == null) _audio = GetComponent<DioramaAudio>();
+            if (_mainCam == null) _mainCam = Camera.main;
+            if (_camRig == null && _mainCam != null) _camRig = _mainCam.GetComponent<DioramaCameraRig>();
+            if (_sunLight == null)
+            {
+                foreach (var l in FindObjectsByType<Light>())
+                {
+                    if (l.type == LightType.Directional) { _sunLight = l; break; }
+                }
+            }
+
+            if (_camRig != null)
+            {
+                _camRig.OnTapScreen = HandleWorldTap;
+                _camRig.IsInteractionBlocked = () => !Started || DollhouseOpen || ModalOpen;
+            }
+
+            LoadState();
+            InitSharedAssets();
+            InitRoots();
+            BuildAmbientClouds();
+            BuildStarfield();
+            BuildCharacters();
+            BuildDiorama(_currentId);
+            ApplyTimeOfDay(false);
+        }
+
+        private void InitSharedAssets()
+        {
+            Material baseLit = GraphicsSettings.currentRenderPipeline != null
+                ? GraphicsSettings.currentRenderPipeline.defaultMaterial
+                : new Material(Shader.Find("Universal Render Pipeline/Lit"));
+
+            _cliffMat       = CloneLit(baseLit, Palette.CliffRose, 0.25f);
+            _cliffAccentMat = CloneLit(baseLit, Palette.CliffAccent, 0.25f);
+            _plinthMat      = CloneLit(baseLit, Palette.CliffPlinth, 0.2f);
+            _stepMat        = CloneLit(baseLit, Palette.StepMarble, 0.35f);
+            _goldMat        = CloneLit(baseLit, Palette.GoldAccent, 0.6f, Palette.GoldEmissive, 0.35f);
+            _cloudMat       = CloneLit(baseLit, Palette.CloudWhite, 0.1f);
+
+            foreach (TileKind kind in Enum.GetValues(typeof(TileKind)))
+            {
+                if (kind == TileKind.Void) continue;
+                var tex = Palette.MakeSquareTileTexture(kind);
+                Material mat;
+                if (kind == TileKind.Water)
+                {
+                    mat = CloneTransparentUnlit(tex, Palette.PureWhite, 0.9f);
+                }
+                else
+                {
+                    mat = CloneLit(baseLit, Palette.PureWhite, 0.18f);
+                    mat.SetTexture("_BaseMap", tex);
+                    mat.mainTexture = tex;
+                }
+                _tileMats[kind] = mat;
+            }
+
+            _waterfallSheetMat = CloneTransparentUnlit(null, Palette.WaterLight, 0.72f);
+            _waterfallDropMat  = CloneTransparentUnlit(null, Palette.WaterFoam, 0.9f);
+            _bubbleMat         = CloneTransparentUnlit(Palette.MakeBubbleTexture(), Palette.PureWhite, 0.95f);
+            _shadowTex         = Palette.MakeShadowTexture();
+            _shadowMat         = CloneTransparentUnlit(_shadowTex, Palette.PureWhite, 1f);
+
+            var skyShader = Shader.Find("Skybox/Procedural");
+            if (skyShader != null && (RenderSettings.skybox == null || RenderSettings.skybox.name == "Default-Skybox"))
+            {
+                _skyMat = new Material(skyShader);
+                _skyMat.name = "FairytaleProceduralSky";
+                RenderSettings.skybox = _skyMat;
+            }
+            else
+            {
+                _skyMat = RenderSettings.skybox;
+            }
+        }
+
+        private static Material CloneLit(Material template, Color color, float smoothness, Color? emissive = null, float emissiveMul = 0f)
+        {
+            var m = new Material(template);
+            m.name = "FairytaleLit_" + ColorUtility.ToHtmlStringRGB(color);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
+            m.color = color;
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            if (emissive.HasValue && m.HasProperty("_EmissionColor"))
+            {
+                m.EnableKeyword("_EMISSION");
+                m.SetColor("_EmissionColor", emissive.Value * emissiveMul);
+            }
+            return m;
+        }
+
+        private static Material CloneTransparentUnlit(Texture2D tex, Color color, float alpha)
+        {
+            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
+            var m = new Material(sh);
+            m.SetFloat("_Surface", 1f); // Transparent
+            m.SetFloat("_Blend", 0f);
+            m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            m.SetFloat("_ZWrite", 0f);
+            m.SetFloat("_Cull", 0f); // Double-sided
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.renderQueue = (int)RenderQueue.Transparent;
+            Color c = color;
+            c.a = alpha;
+            m.SetColor("_BaseColor", c);
+            if (tex != null)
+            {
+                m.SetTexture("_BaseMap", tex);
+                m.mainTexture = tex;
+            }
+            return m;
+        }
+
+        private static Material MakeCutoutSpriteMaterial(Texture2D tex, bool isStrip)
+        {
+            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
+            var m = new Material(sh);
+            m.SetFloat("_Surface", 0f); // Opaque cutout -> rock-solid depth sorting in 3D!
+            m.SetFloat("_AlphaClip", 1f);
+            m.SetFloat("_Cutoff", 0.35f);
+            m.SetFloat("_Cull", 0f);
+            m.EnableKeyword("_ALPHATEST_ON");
+            m.renderQueue = (int)RenderQueue.AlphaTest;
+            m.SetColor("_BaseColor", Palette.PureWhite);
+            if (tex != null)
+            {
+                m.SetTexture("_BaseMap", tex);
+                m.mainTexture = tex;
+                if (isStrip) m.SetTextureScale("_BaseMap", new Vector2(1f / 8f, 1f));
+            }
+            return m;
+        }
+
+        private void InitRoots()
+        {
+            _islandRoot = new GameObject("IslandRoot").transform;
+            _islandRoot.SetParent(transform, false);
+
+            _worldRoot = new GameObject("WorldContent").transform;
+            _worldRoot.SetParent(_islandRoot, false);
+
+            _fxRoot = new GameObject("FxRoot").transform;
+            _fxRoot.SetParent(_islandRoot, false);
+
+            _cloudRoot = new GameObject("CloudRoot").transform;
+            _cloudRoot.SetParent(transform, false);
+
+            _starRoot = new GameObject("StarRoot").transform;
+            _starRoot.SetParent(transform, false);
+
+            var wandGo = new GameObject("FairyWandLight");
+            wandGo.transform.SetParent(_islandRoot, false);
+            _wandLight = wandGo.AddComponent<Light>();
+            _wandLight.type = LightType.Point;
+            _wandLight.color = Palette.WandLight;
+            _wandLight.range = 8.5f;
+            _wandLight.intensity = 0f;
+
+            // Tap ring
+            var ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ring.name = "TapRing";
+            Destroy(ring.GetComponent<Collider>());
+            ring.transform.SetParent(_fxRoot, false);
+            ring.transform.localScale = new Vector3(0.65f, 0.02f, 0.65f);
+            _tapRingRend = ring.GetComponent<Renderer>();
+            _tapRingRend.sharedMaterial = CloneTransparentUnlit(null, Palette.GoldAccent, 0f);
+            _tapRing = ring.transform;
+
+            // Fairy hint orb
+            _fairyOrb = new GameObject("FairyHintOrb");
+            _fairyOrb.transform.SetParent(_fxRoot, false);
+            var core = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(core.GetComponent<Collider>());
+            core.transform.SetParent(_fairyOrb.transform, false);
+            core.transform.localScale = Vector3.one * 0.34f;
+            core.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.WindowWarm, 1f);
+            var halo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(halo.GetComponent<Collider>());
+            halo.transform.SetParent(_fairyOrb.transform, false);
+            halo.transform.localScale = Vector3.one * 0.62f;
+            halo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.FlowerPink, 0.42f);
+            _fairyOrb.SetActive(false);
+        }
+
+        private void BuildAmbientClouds()
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                var g = new GameObject("Cloud_" + i);
+                g.transform.SetParent(_cloudRoot, false);
+                var puffs = new (Vector3 pos, Vector3 scl)[]
+                {
+                    (Vector3.zero, new Vector3(2.2f, 1.35f, 1.9f)),
+                    (new Vector3(-1.0f, -0.18f, 0.1f), new Vector3(1.5f, 1.0f, 1.4f)),
+                    (new Vector3(1.0f, -0.14f, -0.1f), new Vector3(1.6f, 1.05f, 1.5f)),
+                    (new Vector3(0.32f, 0.45f, 0.12f), new Vector3(1.25f, 0.9f, 1.15f)),
+                };
+                foreach (var (pos, scl) in puffs)
+                {
+                    var s = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    s.transform.SetParent(g.transform, false);
+                    s.transform.localPosition = pos;
+                    s.transform.localScale = scl;
+                    s.GetComponent<Renderer>().sharedMaterial = _cloudMat;
+                    var hp = s.AddComponent<HitProxy>();
+                    hp.info = new HitInfo { kind = HitKind.Cloud, id = "cloud_" + i };
+                }
+
+                float angle = (i / 8f) * Mathf.PI * 2f;
+                float radius = 12.5f + (i % 3) * 3.0f;
+                float y = -1.2f + (i % 4) * 1.4f;
+                g.transform.localScale = Vector3.one * (0.85f + (i % 3) * 0.2f);
+                g.transform.position = new Vector3(Mathf.Cos(angle) * radius, y, Mathf.Sin(angle) * radius);
+                _clouds.Add(new CloudRt { tr = g.transform, angle = angle, radius = radius, y = y, speed = 0.018f + (i % 3) * 0.006f, phase = i * 1.3f });
+            }
+        }
+
+        private void BuildStarfield()
+        {
+            var starMat = CloneTransparentUnlit(null, Palette.StarTint, 0f);
+            for (int i = 0; i < 60; i++)
+            {
+                var st = CreateShapeGO("Star_" + i, MeshHelper.Octahedron());
+                st.transform.SetParent(_starRoot, false);
+                float r = 24f + UnityEngine.Random.Range(0f, 18f);
+                float theta = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+                float phi = UnityEngine.Random.Range(0.15f, 1.15f);
+                st.transform.position = new Vector3(
+                    Mathf.Cos(theta) * Mathf.Sin(phi) * r,
+                    9f + Mathf.Cos(phi) * r * 0.45f,
+                    Mathf.Sin(theta) * Mathf.Sin(phi) * r
+                );
+                st.transform.localScale = Vector3.one * UnityEngine.Random.Range(0.18f, 0.36f);
+                var rend = st.GetComponent<Renderer>();
+                rend.sharedMaterial = starMat;
+                _starRends.Add(rend);
+            }
+        }
+
+        private void BuildCharacters()
+        {
+            _playerGroup = new GameObject("Ansunet");
+            _playerGroup.transform.SetParent(_islandRoot, false);
+            _playerMat = MakeCutoutSpriteMaterial(LoadWalkTex("starter_s"), true);
+            _playerQuad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            _playerQuad.transform.SetParent(_playerGroup.transform, false);
+            _playerQuad.transform.localPosition = new Vector3(0f, 0.80f, 0f);
+            _playerQuad.transform.localScale = new Vector3(1.56f, 1.66f, 1f);
+            _playerQuad.GetComponent<Renderer>().sharedMaterial = _playerMat;
+            var pHp = _playerQuad.AddComponent<HitProxy>();
+            pHp.info = new HitInfo { kind = HitKind.Ansunet };
+            AddContactShadow(_playerGroup.transform, 0.96f);
+
+            _hobbiGroup = new GameObject("Hobbi");
+            _hobbiGroup.transform.SetParent(_islandRoot, false);
+            _hobbiMat = MakeCutoutSpriteMaterial(LoadWalkTex("hobbi_s"), true);
+            _hobbiQuad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            _hobbiQuad.transform.SetParent(_hobbiGroup.transform, false);
+            _hobbiQuad.transform.localPosition = new Vector3(0f, 0.48f, 0f);
+            _hobbiQuad.transform.localScale = new Vector3(0.96f, 1.0f, 1f);
+            _hobbiQuad.GetComponent<Renderer>().sharedMaterial = _hobbiMat;
+            var hHp = _hobbiQuad.AddComponent<HitProxy>();
+            hHp.info = new HitInfo { kind = HitKind.Hobbi };
+            AddContactShadow(_hobbiGroup.transform, 0.62f);
+        }
+
+        private void AddContactShadow(Transform parent, float size)
+        {
+            var sh = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Destroy(sh.GetComponent<Collider>());
+            sh.transform.SetParent(parent, false);
+            sh.transform.localPosition = new Vector3(0f, 0.03f, 0f);
+            sh.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            sh.transform.localScale = new Vector3(size, size, 1f);
+            sh.GetComponent<Renderer>().sharedMaterial = _shadowMat;
+        }
+
+        private Texture2D LoadSpriteTex(string name)
+        {
+            if (_spriteTexCache.TryGetValue(name, out var t)) return t;
+            t = Resources.Load<Texture2D>("Sprites/" + name);
+            _spriteTexCache[name] = t;
+            return t;
+        }
+
+        private Texture2D LoadWalkTex(string key)
+        {
+            if (_walkTexCache.TryGetValue(key, out var t)) return t;
+            t = Resources.Load<Texture2D>("Walk/" + key);
+            _walkTexCache[key] = t;
+            return t;
+        }
+
+        public void StartGame()
+        {
+            EnsureInitialized();
+            Started = true;
+            _audio.SetMusicForDiorama(_currentId);
+            _audio.PlayChime("bridge");
+            _audio.PlayVoice("welcome", true);
+            EmitHud();
+        }
+
+        public void SetDollhouseOpen(bool open)
+        {
+            DollhouseOpen = open;
+            if (!open) _audio.SetMusicForDiorama(_currentId);
+        }
+
+        public void SwitchDiorama(DioramaId id)
+        {
+            if (id == _currentId) return;
+            _currentId = id;
+            BuildDiorama(id);
+            _audio.PlayChime("bridge");
+            _audio.SetMusicForDiorama(id);
+            _audio.PlayVoice(id == DioramaId.CastleTower ? "castle_arrive" : "welcome", true);
+            SaveState();
+            EmitHud();
+        }
+
+        public void RotateCamera(int deltaSteps)
+        {
+            _camRig.RotateBySteps(deltaSteps);
+            _audio.PlayChime("tap");
+        }
+
+        public void CycleTimeOfDay()
+        {
+            _timeOfDay = (TimeOfDay)(((int)_timeOfDay + 1) % 3);
+            ApplyTimeOfDay(true);
+            _audio.PlayChime("tap");
+            _audio.PlayVoice("day_night", true);
+            SaveState();
+            EmitHud();
+        }
+
+        public void ToggleMute()
+        {
+            _audio.SetMuted(!_audio.Muted);
+            SaveState();
+            EmitHud();
+        }
+
+        public void SetLanguage(VoiceLang lang)
+        {
+            _audio.SetLanguage(lang);
+            _audio.PlayVoice("welcome", true);
+            SaveState();
+            EmitHud();
+        }
+
+        public void SetFreeRoam(bool enabled)
+        {
+            _freeRoam = enabled;
+            if (enabled)
+            {
+                foreach (var o in DioramaLevels.AllOutfits)
+                    _unlockedOutfits.Add(o);
+            }
+            SaveState();
+            EmitHud();
+        }
+
+        public void EquipOutfit(OutfitId id)
+        {
+            if (!_unlockedOutfits.Contains(id) && !_freeRoam) return;
+            _equippedOutfit = id;
+            TriggerTwirl(true);
+            _audio.PlayChime("dress");
+            _audio.PlayRandomVoice(new[] { "dress_twirl", "twirl_2" }, true);
+            SaveState();
+            EmitHud();
+        }
+
+        public void TriggerTwirl(bool silent = false)
+        {
+            _twirlTimer = 0.9f;
+            _hobbiHappyTimer = 1.2f;
+            var wp = GridToWorld(_px, _pz, _pElev);
+            SpawnBurst(wp + Vector3.up * 0.9f, 16, new[] { Palette.OutfitAccent(_equippedOutfit), Palette.GoldAccent, Palette.PureWhite });
+            SpawnBurst(wp + Vector3.up * 0.6f, 10, Palette.ParticlePetals);
+            if (!silent)
+            {
+                _audio.PlayChime("dress");
+                _audio.PlayRandomVoice(new[] { "dress_twirl", "twirl_2" });
+            }
+        }
+
+        public void SummonFairyHint()
+        {
+            // Smart Captain Toad hint: point to the actual SWITCH/BLOCK/ELEVATOR blocking the next chest!
+            ChestData targetChest = null;
+            foreach (var c in _data.chests)
+            {
+                if (!c.opened && !c.isCrownFinale) { targetChest = c; break; }
+            }
+            if (targetChest == null)
+            {
+                foreach (var c in _data.chests) { if (!c.opened) { targetChest = c; break; } }
+            }
+
+            if (targetChest == null)
+            {
+                _audio.PlayChime("dress");
+                return;
+            }
+
+            var path = FindPath(_px, _pz, targetChest.x, targetChest.z);
+            Vector3 targetWp = GridToWorld(targetChest.x, targetChest.z, targetChest.elev) + Vector3.up * 1.2f;
+
+            if (path.Count == 0 && Vector2.Distance(new Vector2(_px, _pz), new Vector2(targetChest.x, targetChest.z)) > 1.25f)
+            {
+                Vector3? helper = HighlightRelevantMechanism(targetChest);
+                if (helper.HasValue) targetWp = helper.Value;
+            }
+
+            _fairyTarget = targetWp;
+            _fairyOrb.transform.position = GridToWorld(_px, _pz, _pElev) + Vector3.up * 1.4f;
+            _fairyOrb.SetActive(true);
+            _fairyActive = true;
+            _fairyTimer = 4.2f;
+            _camRig.NudgeTowardWorldPoint(targetWp);
+            _audio.PlayChime("bridge");
+            _audio.PlayVoice("fairy_hint", true);
+        }
+
+        public void RequestEnterCastle()
+        {
+            if (_castleCooldown > 0f) return;
+            _castleCooldown = 1.4f;
+            _audio.PlayChime("bridge");
+            OnOpenDollhouse?.Invoke();
+        }
+
+        public void ResetProgress()
+        {
+            _unlockedOutfits.Clear();
+            _unlockedOutfits.Add(OutfitId.starter);
+            _equippedOutfit = OutfitId.starter;
+            _openedChests.Clear();
+            _collectedRoses.Clear();
+            _pluckedPatches.Clear();
+            _completedDioramas.Clear();
+            _freeRoam = false;
+            _currentId = DioramaId.RoseFountain;
+            BuildDiorama(_currentId);
+            _audio.SetMusicForDiorama(_currentId);
+            SaveState();
+            EmitHud();
+        }
+
+        public HudSnapshot GetSnapshot()
+        {
+            int regTotal = 0, regFound = 0;
+            bool crownFound = false;
+            foreach (var c in _data.chests)
+            {
+                if (c.isCrownFinale) { if (c.opened) crownFound = true; }
+                else { regTotal++; if (c.opened) regFound++; }
+            }
+            return new HudSnapshot
+            {
+                currentDiorama = _currentId,
+                completedDioramas = new List<DioramaId>(_completedDioramas),
+                chestsFound = regFound,
+                chestsTotal = regTotal,
+                crownFound = crownFound,
+                totalRoses = _collectedRoses.Count,
+                unlockedOutfits = new List<OutfitId>(_unlockedOutfits),
+                equippedOutfit = _equippedOutfit,
+                timeOfDay = _timeOfDay,
+                muted = _audio != null && _audio.Muted,
+                lang = _audio != null ? _audio.Language : VoiceLang.de,
+                freeRoam = _freeRoam,
+            };
+        }
+
+        private void EmitHud() => OnHudUpdated?.Invoke(GetSnapshot());
+
+        private Vector3 GridToWorld(float gx, float gz, float elev)
+        {
+            float half = (_data.size - 1) * 0.5f;
+            return new Vector3(gx - half, elev * StepH, gz - half);
+        }
+
+        private void ClearWorld()
+        {
+            for (int i = _worldRoot.childCount - 1; i >= 0; i--)
+                Destroy(_worldRoot.GetChild(i).gameObject);
+
+            foreach (var b in _bubbles) if (b.tr != null) Destroy(b.tr.gameObject);
+            _bubbles.Clear();
+            _slides.Clear();
+            _elevs.Clear();
+            _bridges.Clear();
+            _plucks.Clear();
+            _roses.Clear();
+            _chests.Clear();
+            _creatures.Clear();
+            _props.Clear();
+            _lanternLights.Clear();
+            _castleFlags.Clear();
+            _drops.Clear();
+        }
+
+        private void BuildDiorama(DioramaId id)
+        {
+            ClearWorld();
+            _data = DioramaLevels.Create(id);
+            foreach (var c in _data.chests) c.opened = _openedChests.Contains(c.id);
+            foreach (var r in _data.roses) r.collected = _collectedRoses.Contains(r.id);
+            foreach (var p in _data.pluckPatches) p.plucked = _pluckedPatches.Contains(p.id);
+
+            // Tapered floating pastel stone plinth underneath
+            var plinth = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Destroy(plinth.GetComponent<Collider>());
+            plinth.transform.SetParent(_worldRoot, false);
+            plinth.transform.localPosition = new Vector3(0f, -0.78f, 0f);
+            float pr = _data.size * 0.72f;
+            plinth.transform.localScale = new Vector3(pr, 1.56f, pr);
+            plinth.GetComponent<Renderer>().sharedMaterial = _plinthMat;
+
+            // Terrain columns & 3-step marble stairs
+            for (int z = 0; z < _data.size; z++)
+            {
+                for (int x = 0; x < _data.size; x++)
+                {
+                    var cell = _data.cells[z, x];
+                    if (cell.tile == TileKind.Void || cell.elev <= 0) continue;
+
+                    float colH = cell.elev * StepH;
+                    Vector3 wp = GridToWorld(x, z, cell.elev);
+
+                    var col = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    Destroy(col.GetComponent<Collider>());
+                    col.transform.SetParent(_worldRoot, false);
+                    col.transform.localPosition = new Vector3(wp.x, colH * 0.5f - 0.06f, wp.z);
+                    col.transform.localScale = new Vector3(0.985f, colH, 0.985f);
+                    col.GetComponent<Renderer>().sharedMaterial = (x + z) % 2 == 0 ? _cliffMat : _cliffAccentMat;
+
+                    var cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    cap.transform.SetParent(_worldRoot, false);
+                    cap.transform.localPosition = new Vector3(wp.x, wp.y - 0.07f, wp.z);
+                    cap.transform.localScale = new Vector3(1.035f, 0.14f, 1.035f);
+                    cap.GetComponent<Renderer>().sharedMaterial = _tileMats[cell.tile];
+                    var hp = cap.AddComponent<HitProxy>();
+                    hp.info = new HitInfo { kind = cell.tile == TileKind.Water ? HitKind.Water : HitKind.Tile, x = x, z = z, elev = cell.elev };
+
+                    if (cell.ramp != RampDir.None)
+                        BuildStaircase(wp, x, z, cell.elev, cell.ramp);
+                }
+            }
+
+            // Waterfalls
+            foreach (var wf in _data.waterfalls) BuildWaterfall(wf);
+
+            // Captain Toad Toys
+            foreach (var sb in _data.slideBlocks) BuildSlideBlock(sb);
+            foreach (var el in _data.elevators) BuildElevator(el);
+            foreach (var br in _data.bridges) BuildBridge(br);
+            foreach (var pl in _data.pluckPatches) if (!pl.plucked) BuildPluckRibbon(pl);
+
+            // Roses, Chests, Creatures, Props, 3D Pink Castle
+            foreach (var r in _data.roses) if (!r.collected) BuildRose(r);
+            foreach (var c in _data.chests) BuildChest(c);
+            foreach (var cr in _data.creatures) BuildCreature(cr);
+            foreach (var prp in _data.props) BuildProp(prp);
+            if (_data.castle != null) Build3DPinkCastle(_data.castle);
+
+            // Soap Bubbles
+            for (int i = 0; i < 10; i++) SpawnBubble();
+
+            // Place Ansunet & Hobbi at spawn
+            int spElev = _data.cells[_data.spawn.y, _data.spawn.x].elev;
+            _px = _data.spawn.x;
+            _pz = _data.spawn.y;
+            _pElev = spElev;
+            _path.Clear();
+            _pendingAction = null;
+            _ridingElevId = null;
+            _ridingSlideId = null;
+
+            _hx = Mathf.Max(0f, _px - 0.55f);
+            _hz = Mathf.Min(_data.size - 1, _pz + 0.5f);
+            _hElev = spElev;
+
+            _camRig.SetFramingForDiorama(id);
+            UpdateCharacters(0f);
+            ApplyTimeOfDay(false);
+        }
+
+        private void BuildStaircase(Vector3 wp, int x, int z, int elev, RampDir dir)
+        {
+            var g = new GameObject("Stairs");
+            g.transform.SetParent(_worldRoot, false);
+            g.transform.localPosition = wp;
+            for (int s = 0; s < 3; s++)
+            {
+                float sh = ((s + 1) / 3f) * StepH;
+                var tread = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                tread.transform.SetParent(g.transform, false);
+                tread.transform.localPosition = new Vector3(0f, sh * 0.5f - 0.01f, 0.33f - s * 0.33f);
+                tread.transform.localScale = new Vector3(0.86f, sh, 0.34f);
+                tread.GetComponent<Renderer>().sharedMaterial = _stepMat;
+                var hp = tread.AddComponent<HitProxy>();
+                hp.info = new HitInfo { kind = HitKind.Tile, x = x, z = z, elev = elev };
+            }
+            if (dir == RampDir.S) g.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            else if (dir == RampDir.E) g.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
+            else if (dir == RampDir.W) g.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+        }
+
+        private void BuildWaterfall(WaterfallData wf)
+        {
+            Vector3 wp = GridToWorld(wf.x, wf.z, wf.topElev);
+            float dropH = wf.topElev * StepH + 1.1f;
+            var sheet = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Destroy(sheet.GetComponent<Collider>());
+            sheet.transform.SetParent(_worldRoot, false);
+            float fx = wp.x, fz = wp.z;
+            if (wf.face == RampDir.E) { fx += 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, -90f, 0f); }
+            else if (wf.face == RampDir.W) { fx -= 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, 90f, 0f); }
+            else if (wf.face == RampDir.S) { fz += 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, 180f, 0f); }
+            else { fz -= 0.52f; }
+            sheet.transform.localPosition = new Vector3(fx, wp.y - dropH * 0.5f - 0.02f, fz);
+            sheet.transform.localScale = new Vector3(0.88f, dropH, 1f);
+            sheet.GetComponent<Renderer>().sharedMaterial = _waterfallSheetMat;
+
+            for (int i = 0; i < 5; i++)
+            {
+                var dm = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Destroy(dm.GetComponent<Collider>());
+                dm.transform.SetParent(_worldRoot, false);
+                dm.transform.localScale = Vector3.one * 0.14f;
+                dm.GetComponent<Renderer>().sharedMaterial = _waterfallDropMat;
+                _drops.Add(new DropRt
+                {
+                    tr = dm.transform, bx = fx, bz = fz, topY = wp.y, botY = wp.y - dropH,
+                    t = i / 5f, speed = 0.55f + UnityEngine.Random.Range(0f, 0.25f),
+                    off = UnityEngine.Random.Range(-0.32f, 0.32f), face = wf.face,
+                });
+            }
+        }
+
+        private void BuildSlideBlock(SlideBlockData sb)
+        {
+            var g = new GameObject("SlideBlock_" + sb.id);
+            g.transform.SetParent(_worldRoot, false);
+            var hit = new HitInfo { kind = HitKind.SlideBlock, id = sb.id };
+
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.transform.SetParent(g.transform, false);
+            body.transform.localPosition = new Vector3(0f, -StepH * 0.46f, 0f);
+            body.transform.localScale = new Vector3(0.98f, StepH * 0.92f, 0.98f);
+            body.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, sb.color, 0.45f);
+            body.AddComponent<HitProxy>().info = hit;
+
+            var trim = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            trim.transform.SetParent(g.transform, false);
+            trim.transform.localPosition = new Vector3(0f, -0.06f, 0f);
+            trim.transform.localScale = new Vector3(1.04f, 0.14f, 1.04f);
+            trim.GetComponent<Renderer>().sharedMaterial = _cloudMat;
+            trim.AddComponent<HitProxy>().info = hit;
+
+            var badge = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            badge.transform.SetParent(g.transform, false);
+            badge.transform.localPosition = new Vector3(0f, 0.03f, 0f);
+            badge.transform.localScale = new Vector3(0.46f, 0.04f, 0.46f);
+            badge.GetComponent<Renderer>().sharedMaterial = _goldMat;
+            badge.AddComponent<HitProxy>().info = hit;
+
+            int cx = sb.extended ? sb.bx : sb.ax;
+            int cz = sb.extended ? sb.bz : sb.az;
+            g.transform.localPosition = GridToWorld(cx, cz, sb.elev);
+            _slides[sb.id] = new SlideRt { def = sb, go = g, t = sb.extended ? 1f : 0f, targetT = sb.extended ? 1f : 0f, glow = badge.GetComponent<Renderer>() };
+        }
+
+        private void BuildElevator(ElevatorData el)
+        {
+            var plat = new GameObject("Elevator_" + el.id);
+            plat.transform.SetParent(_worldRoot, false);
+            var hit = new HitInfo { kind = HitKind.Elevator, id = el.id };
+
+            var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            disc.transform.SetParent(plat.transform, false);
+            disc.transform.localPosition = new Vector3(0f, -0.08f, 0f);
+            disc.transform.localScale = new Vector3(1.1f, 0.08f, 1.1f);
+            disc.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.FlowerPink, 0.4f);
+            disc.AddComponent<HitProxy>().info = hit;
+
+            for (int i = 0; i < 6; i++)
+            {
+                float a = (i / 6f) * Mathf.PI * 2f;
+                var p = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Destroy(p.GetComponent<Collider>());
+                p.transform.SetParent(plat.transform, false);
+                p.transform.localPosition = new Vector3(Mathf.Cos(a) * 0.46f, -0.04f, Mathf.Sin(a) * 0.46f);
+                p.transform.localScale = new Vector3(0.32f, 0.14f, 0.32f);
+                p.GetComponent<Renderer>().sharedMaterial = _stepMat;
+            }
+
+            plat.transform.localPosition = GridToWorld(el.x, el.z, el.currentUp ? el.highElev : el.lowElev);
+
+            // Guide crystal pillar
+            float trackH = (el.highElev - el.lowElev + 1.2f) * StepH;
+            var track = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Destroy(track.GetComponent<Collider>());
+            track.transform.SetParent(_worldRoot, false);
+            var tb = GridToWorld(el.x, el.z, el.lowElev);
+            track.transform.localPosition = new Vector3(tb.x, tb.y + trackH * 0.5f - StepH * 0.8f, tb.z);
+            track.transform.localScale = new Vector3(0.18f, trackH * 0.5f, 0.18f);
+            track.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.StepMarble, 0.55f);
+
+            var hub = BuildFlowerWheel(el.wheelX, el.wheelZ, el.wheelElev, new HitInfo { kind = HitKind.ElevWheel, id = el.id });
+            _elevs[el.id] = new ElevRt { def = el, platform = plat, wheelHub = hub, t = el.currentUp ? 1f : 0f, targetT = el.currentUp ? 1f : 0f };
+        }
+
+        private void BuildBridge(BridgeData br)
+        {
+            var rt = new BridgeRt { def = br, t = br.open ? 1f : 0f, targetT = br.open ? 1f : 0f };
+            foreach (var tile in br.tiles)
+            {
+                Vector3 wp = GridToWorld(tile.x, tile.y, tile.z);
+                for (int i = 0; i < 6; i++)
+                {
+                    var slat = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    slat.transform.SetParent(_worldRoot, false);
+                    slat.transform.localPosition = new Vector3(wp.x, wp.y - 0.06f, wp.z - 0.4f + i * 0.16f);
+                    slat.transform.localScale = br.open ? new Vector3(0.96f, 0.12f, 0.16f) : Vector3.one * 0.01f;
+                    slat.SetActive(br.open);
+                    slat.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.Rainbow[i % Palette.Rainbow.Length], 0.5f, Palette.Rainbow[i % Palette.Rainbow.Length], 0.25f);
+                    slat.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Tile, x = tile.x, z = tile.y, elev = tile.z };
+                    rt.slats.Add(slat);
+                }
+            }
+            rt.wheelHub = BuildFlowerWheel(br.wheelX, br.wheelZ, br.wheelElev, new HitInfo { kind = HitKind.BridgeWheel, id = br.id });
+            _bridges[br.id] = rt;
+        }
+
+        private Transform BuildFlowerWheel(int x, int z, int elev, HitInfo hit)
+        {
+            var g = new GameObject("Wheel_" + hit.id);
+            g.transform.SetParent(_worldRoot, false);
+            g.transform.localPosition = GridToWorld(x, z, elev);
+
+            var post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            post.transform.SetParent(g.transform, false);
+            post.transform.localPosition = new Vector3(0f, 0.36f, 0f);
+            post.transform.localScale = new Vector3(0.18f, 0.36f, 0.18f);
+            post.GetComponent<Renderer>().sharedMaterial = _goldMat;
+            post.AddComponent<HitProxy>().info = hit;
+
+            var hub = new GameObject("Hub").transform;
+            hub.SetParent(g.transform, false);
+            hub.localPosition = new Vector3(0f, 0.74f, 0f);
+            var center = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            center.transform.SetParent(hub, false);
+            center.transform.localScale = Vector3.one * 0.26f;
+            center.GetComponent<Renderer>().sharedMaterial = _goldMat;
+            center.AddComponent<HitProxy>().info = hit;
+
+            var petalMat = CloneLit(_cliffMat, Palette.FlowerPink, 0.45f, Palette.RibbonGlow, 0.25f);
+            for (int i = 0; i < 6; i++)
+            {
+                float a = (i / 6f) * Mathf.PI * 2f;
+                var knob = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                knob.transform.SetParent(hub, false);
+                knob.transform.localPosition = new Vector3(Mathf.Cos(a) * 0.32f, 0f, Mathf.Sin(a) * 0.32f);
+                knob.transform.localScale = Vector3.one * 0.18f;
+                knob.GetComponent<Renderer>().sharedMaterial = petalMat;
+                knob.AddComponent<HitProxy>().info = hit;
+            }
+            return hub;
+        }
+
+        private void BuildPluckRibbon(PluckData pl)
+        {
+            var g = new GameObject("Pluck_" + pl.id);
+            g.transform.SetParent(_worldRoot, false);
+            g.transform.localPosition = GridToWorld(pl.x, pl.z, pl.elev);
+            var hit = new HitInfo { kind = HitKind.Pluck, id = pl.id };
+
+            var mound = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            Destroy(mound.GetComponent<Collider>());
+            mound.transform.SetParent(g.transform, false);
+            mound.transform.localPosition = new Vector3(0f, 0.05f, 0f);
+            mound.transform.localScale = new Vector3(0.46f, 0.22f, 0.46f);
+            mound.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.SoilMound, 0.1f);
+
+            var stem = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            stem.transform.SetParent(g.transform, false);
+            stem.transform.localPosition = new Vector3(0f, 0.18f, 0f);
+            stem.transform.localScale = new Vector3(0.10f, 0.14f, 0.10f);
+            stem.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.StemGreen, 0.2f);
+            stem.AddComponent<HitProxy>().info = hit;
+
+            var bowMat = CloneLit(_cliffMat, Palette.RibbonPink, 0.4f, Palette.RibbonGlow, 0.28f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                var loop = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                loop.transform.SetParent(g.transform, false);
+                loop.transform.localPosition = new Vector3(side * 0.13f, 0.36f, 0f);
+                loop.transform.localScale = new Vector3(0.24f, 0.16f, 0.14f);
+                loop.GetComponent<Renderer>().sharedMaterial = bowMat;
+                loop.AddComponent<HitProxy>().info = hit;
+            }
+            var gem = CreateShapeGO("Gem", MeshHelper.Octahedron(), true);
+            gem.transform.SetParent(g.transform, false);
+            gem.transform.localPosition = new Vector3(0f, 0.36f, 0f);
+            gem.transform.localScale = Vector3.one * 0.16f;
+            gem.GetComponent<Renderer>().sharedMaterial = _goldMat;
+            gem.AddComponent<HitProxy>().info = hit;
+
+            _plucks[pl.id] = g;
+        }
+
+        private void BuildRose(RoseData r)
+        {
+            var go = MakeBillboardSprite("Rose_" + r.id, LoadSpriteTex("rose_collectible"), 0.78f, 0.78f);
+            go.transform.SetParent(_worldRoot, false);
+            go.transform.localPosition = GridToWorld(r.x, r.z, r.elev) + Vector3.up * 0.48f;
+            go.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Rose, id = r.id, x = r.x, z = r.z };
+            _roses[r.id] = go;
+        }
+
+        private void BuildChest(ChestData c)
+        {
+            float s = c.isCrownFinale ? 1.18f : 0.96f;
+            var go = MakeBillboardSprite("Chest_" + c.id, LoadSpriteTex(c.opened ? "chest_open" : "chest_closed"), s, s);
+            go.transform.SetParent(_worldRoot, false);
+            Vector3 wp = GridToWorld(c.x, c.z, c.elev);
+            go.transform.localPosition = wp + Vector3.up * (s * 0.46f);
+            go.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Chest, id = c.id, x = c.x, z = c.z };
+
+            GameObject halo = null, crown = null;
+            if (!c.opened)
+            {
+                halo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                Destroy(halo.GetComponent<Collider>());
+                halo.transform.SetParent(_worldRoot, false);
+                halo.transform.localPosition = wp + Vector3.up * 0.03f;
+                halo.transform.localScale = new Vector3(0.86f, 0.015f, 0.86f);
+                halo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, c.isCrownFinale ? Palette.GoldAccent : Palette.FlowerPink, 0.55f);
+
+                if (c.isCrownFinale)
+                {
+                    crown = CreateShapeGO("CrownGem", MeshHelper.Octahedron());
+                    crown.transform.SetParent(_worldRoot, false);
+                    crown.transform.localPosition = wp + Vector3.up * 1.48f;
+                    crown.transform.localScale = Vector3.one * 0.36f;
+                    crown.GetComponent<Renderer>().sharedMaterial = _goldMat;
+                }
+            }
+            _chests[c.id] = new ChestRt { def = c, go = go, spriteRend = go.GetComponent<Renderer>(), halo = halo, crown = crown, crownBaseY = wp.y + 1.48f };
+        }
+
+        private void BuildCreature(CreatureData cr)
+        {
+            var g = new GameObject("Creature_" + cr.id);
+            g.transform.SetParent(_worldRoot, false);
+            g.transform.localPosition = GridToWorld(cr.x, cr.z, cr.elev);
+            AddContactShadow(g.transform, 0.65f * cr.scale);
+            float h = 1.05f * cr.scale;
+            var sp = MakeBillboardSprite("Sprite", LoadSpriteTex(cr.sprite), h, h);
+            sp.transform.SetParent(g.transform, false);
+            float baseY = cr.isFairy ? h * 0.72f : h * 0.46f;
+            sp.transform.localPosition = new Vector3(0f, baseY, 0f);
+            sp.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Creature, id = cr.id, x = Mathf.RoundToInt(cr.x), z = Mathf.RoundToInt(cr.z), voiceKey = cr.voiceKey };
+            _creatures[cr.id] = new CreatureRt { def = cr, spriteTr = sp.transform, baseY = baseY, phase = UnityEngine.Random.Range(0f, 6.28f) };
+        }
+
+        private void BuildProp(PropData p)
+        {
+            var g = new GameObject("Prop_" + p.id);
+            g.transform.SetParent(_worldRoot, false);
+            Vector3 wp = GridToWorld(p.x, p.z, p.elev);
+            g.transform.localPosition = wp;
+            float baseH = p.kind == "magic_rainbow_arc" ? 2.2f : p.kind.StartsWith("tree_") ? 1.95f : p.kind == "decor_fountain" ? 1.35f : 1.25f;
+            float h = baseH * p.scale;
+            float aspect = p.kind == "magic_rainbow_arc" ? 1.8f : p.kind == "decor_rose_arch" ? 1.15f : 1.0f;
+            var sp = MakeBillboardSprite("PropSp", LoadSpriteTex(p.kind), h * aspect, h);
+            sp.transform.SetParent(g.transform, false);
+            sp.transform.localPosition = new Vector3(0f, h * 0.46f, 0f);
+            sp.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Prop, id = p.id, propKind = p.kind, x = Mathf.RoundToInt(p.x), z = Mathf.RoundToInt(p.z), elev = p.elev };
+            _props[p.id] = new PropRt { def = p, tr = g.transform };
+
+            if (p.kind == "decor_lantern")
+            {
+                var lGo = new GameObject("LanternLight");
+                lGo.transform.SetParent(g.transform, false);
+                lGo.transform.localPosition = new Vector3(0f, 0.85f, 0f);
+                var light = lGo.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.color = Palette.WandLight;
+                light.range = 4.6f;
+                light.intensity = 0.5f;
+                _lanternLights.Add(light);
+            }
+        }
+
+        private void Build3DPinkCastle(CastleData cfg)
+        {
+            var castle = new GameObject("FairytalePinkCastle3D");
+            castle.transform.SetParent(_worldRoot, false);
+            castle.transform.localPosition = GridToWorld(cfg.x, cfg.z, cfg.elev);
+
+            var wallMat = CloneLit(_cliffMat, Palette.CastleCream, 0.3f);
+            var trimMat = CloneLit(_cliffMat, Palette.CastleTrim, 0.35f);
+            var roofMat = CloneLit(_cliffMat, Palette.CastleRoof, 0.4f);
+            var gateMat = CloneTransparentUnlit(null, Palette.GateGoldGlow, 1f);
+            var winMat  = CloneTransparentUnlit(null, Palette.WindowWarm, 1f);
+
+            // Main Keep
+            var keep = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            keep.transform.SetParent(castle.transform, false);
+            keep.transform.localPosition = new Vector3(0f, 0.92f, 0f);
+            keep.transform.localScale = new Vector3(1.9f, 1.85f, 1.35f);
+            keep.GetComponent<Renderer>().sharedMaterial = wallMat;
+
+            var band = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Destroy(band.GetComponent<Collider>());
+            band.transform.SetParent(castle.transform, false);
+            band.transform.localPosition = new Vector3(0f, 1.82f, 0f);
+            band.transform.localScale = new Vector3(2.0f, 0.16f, 1.45f);
+            band.GetComponent<Renderer>().sharedMaterial = trimMat;
+
+            // 4 Corner Turrets
+            Vector2[] corners = { new Vector2(-0.95f, -0.65f), new Vector2(0.95f, -0.65f), new Vector2(-0.95f, 0.65f), new Vector2(0.95f, 0.65f) };
+            foreach (var c in corners)
+            {
+                var tw = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                tw.transform.SetParent(castle.transform, false);
+                tw.transform.localPosition = new Vector3(c.x, 1.18f, c.y);
+                tw.transform.localScale = new Vector3(0.68f, 1.18f, 0.68f);
+                tw.GetComponent<Renderer>().sharedMaterial = trimMat;
+
+                var rf = CreateShapeGO("TurretRoof", MeshHelper.Cone(14));
+                rf.transform.SetParent(castle.transform, false);
+                rf.transform.localPosition = new Vector3(c.x, 2.84f, c.y);
+                rf.transform.localScale = new Vector3(0.92f, 1.05f, 0.92f);
+                rf.GetComponent<Renderer>().sharedMaterial = roofMat;
+
+                var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                Destroy(ball.GetComponent<Collider>());
+                ball.transform.SetParent(castle.transform, false);
+                ball.transform.localPosition = new Vector3(c.x, 3.42f, c.y);
+                ball.transform.localScale = Vector3.one * 0.18f;
+                ball.GetComponent<Renderer>().sharedMaterial = _goldMat;
+            }
+
+            // Tall Central Bell Tower + Flag
+            var mid = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            mid.transform.SetParent(castle.transform, false);
+            mid.transform.localPosition = new Vector3(0f, 2.0f, 0f);
+            mid.transform.localScale = new Vector3(0.94f, 1.55f, 0.94f);
+            mid.GetComponent<Renderer>().sharedMaterial = wallMat;
+
+            var midRoof = CreateShapeGO("MidRoof", MeshHelper.Cone(16));
+            midRoof.transform.SetParent(castle.transform, false);
+            midRoof.transform.localPosition = new Vector3(0f, 4.18f, 0f);
+            midRoof.transform.localScale = new Vector3(1.24f, 1.35f, 1.24f);
+            midRoof.GetComponent<Renderer>().sharedMaterial = roofMat;
+
+            var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Destroy(pole.GetComponent<Collider>());
+            pole.transform.SetParent(castle.transform, false);
+            pole.transform.localPosition = new Vector3(0f, 5.1f, 0f);
+            pole.transform.localScale = new Vector3(0.06f, 0.34f, 0.06f);
+            pole.GetComponent<Renderer>().sharedMaterial = _goldMat;
+
+            var flag = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Destroy(flag.GetComponent<Collider>());
+            flag.transform.SetParent(castle.transform, false);
+            flag.transform.localPosition = new Vector3(0.24f, 5.26f, 0f);
+            flag.transform.localScale = new Vector3(0.48f, 0.25f, 1f);
+            flag.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.CastleFlag, 1f);
+            _castleFlags.Add(flag.transform);
+
+            // ONLY the glowing Golden Gate opens the Dollhouse (Critical Review fix: no teleport from keep wall!)
+            var gate = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            gate.transform.SetParent(castle.transform, false);
+            gate.transform.localPosition = new Vector3(0f, 0.45f, 0.72f);
+            gate.transform.localScale = new Vector3(0.68f, 0.9f, 0.12f);
+            gate.GetComponent<Renderer>().sharedMaterial = gateMat;
+            gate.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.CastleGate, x = Mathf.RoundToInt(cfg.gateX), z = Mathf.RoundToInt(cfg.gateZ) };
+
+            // Glowing arched windows
+            Vector3[] wins =
+            {
+                new Vector3(-0.5f, 1.35f, 0.69f), new Vector3(0.5f, 1.35f, 0.69f),
+                new Vector3(-0.5f, 1.35f, -0.69f), new Vector3(0.5f, 1.35f, -0.69f),
+                new Vector3(0f, 3.05f, 0.48f), new Vector3(0f, 3.05f, -0.48f),
+            };
+            foreach (var w in wins)
+            {
+                var wg = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(wg.GetComponent<Collider>());
+                wg.transform.SetParent(castle.transform, false);
+                wg.transform.localPosition = w;
+                wg.transform.localScale = new Vector3(0.22f, 0.30f, 0.08f);
+                wg.GetComponent<Renderer>().sharedMaterial = winMat;
+            }
+
+            var gLight = new GameObject("GateLight");
+            gLight.transform.SetParent(castle.transform, false);
+            gLight.transform.localPosition = new Vector3(0f, 0.8f, 1.2f);
+            var l = gLight.AddComponent<Light>();
+            l.type = LightType.Point;
+            l.color = Palette.WandLight;
+            l.range = 5f;
+            l.intensity = 1.4f;
+            _lanternLights.Add(l);
+        }
+
+        private GameObject MakeBillboardSprite(string name, Texture2D tex, float width, float height)
+        {
+            var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            q.name = name;
+            q.transform.localScale = new Vector3(width, height, 1f);
+            q.GetComponent<Renderer>().sharedMaterial = MakeCutoutSpriteMaterial(tex, false);
+            return q;
+        }
+
+        private void SpawnBubble()
+        {
+            var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            q.name = "Bubble";
+            float r = UnityEngine.Random.Range(0.45f, 0.72f);
+            q.transform.SetParent(_fxRoot, false);
+            q.transform.localScale = Vector3.one * r;
+            q.GetComponent<Renderer>().sharedMaterial = _bubbleMat;
+            q.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Bubble };
+            float a = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+            float d = UnityEngine.Random.Range(2.0f, _data.size * 0.52f);
+            float y = UnityEngine.Random.Range(0.9f, 4.2f);
+            float x = Mathf.Cos(a) * d;
+            float z = Mathf.Sin(a) * d;
+            q.transform.localPosition = new Vector3(x, y, z);
+            _bubbles.Add(new BubbleRt { tr = q.transform, x = x, y = y, z = z, speedY = UnityEngine.Random.Range(0.28f, 0.55f), phase = UnityEngine.Random.Range(0f, 6.28f) });
+        }
+
+        private void SpawnBurst(Vector3 pos, int count, Color[] colors)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var p = CreateShapeGO("Particle", MeshHelper.Octahedron());
+                p.transform.SetParent(_fxRoot, false);
+                p.transform.localPosition = pos;
+                Color col = colors[i % colors.Length];
+                var mat = CloneTransparentUnlit(null, col, 1f);
+                var rend = p.GetComponent<Renderer>();
+                rend.sharedMaterial = mat;
+                float a = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+                float spd = UnityEngine.Random.Range(1.0f, 2.5f);
+                _particles.Add(new ParticleRt
+                {
+                    tr = p.transform, rend = rend,
+                    vel = new Vector3(Mathf.Cos(a) * spd, UnityEngine.Random.Range(1.8f, 3.8f), Mathf.Sin(a) * spd),
+                    age = 0f, life = UnityEngine.Random.Range(0.65f, 1.15f),
+                    baseScale = UnityEngine.Random.Range(0.14f, 0.22f),
+                    gravity = 5.2f, spin = UnityEngine.Random.Range(-180f, 180f), color = col,
+                });
+            }
+        }
+
+        // --- Lighting & Time of Day ---
+
+        private void ApplyTimeOfDay(bool burst)
+        {
+            Color sky, fog, sunCol, hemiSky, hemiEq, hemiGround;
+            float sunInt, wandInt, lanternInt, starAlpha;
+
+            if (_timeOfDay == TimeOfDay.Morning)
+            {
+                sky = Palette.SkyMorning; fog = Palette.FogMorning;
+                sunCol = Palette.SunMorning; sunInt = 1.25f;
+                hemiSky = Palette.SkyMorning; hemiEq = Palette.CourtyardCream; hemiGround = Palette.HemiGroundMorn;
+                wandInt = 0f; lanternInt = 0.3f; starAlpha = 0f;
+                _sunLight.transform.rotation = Quaternion.Euler(42f, -35f, 0f);
+            }
+            else if (_timeOfDay == TimeOfDay.Sunset)
+            {
+                sky = Palette.SkySunset; fog = Palette.FogSunset;
+                sunCol = Palette.SunSunset; sunInt = 1.35f;
+                hemiSky = Palette.SkySunset; hemiEq = Palette.UiPinkSoft; hemiGround = Palette.HemiGroundSun;
+                wandInt = 0.9f; lanternInt = 1.3f; starAlpha = 0.35f;
+                _sunLight.transform.rotation = Quaternion.Euler(28f, 120f, 0f);
+            }
+            else
+            {
+                sky = Palette.SkyStarlight; fog = Palette.FogStarlight;
+                sunCol = Palette.SunStarlight; sunInt = 0.72f;
+                hemiSky = Palette.HemiSkyStar; hemiEq = Palette.FogStarlight; hemiGround = Palette.HemiGroundStar;
+                wandInt = 4.6f; lanternInt = 2.6f; starAlpha = 0.95f;
+                _sunLight.transform.rotation = Quaternion.Euler(50f, 145f, 0f);
+            }
+
+            if (_mainCam != null)
+            {
+                _mainCam.backgroundColor = sky;
+                _mainCam.clearFlags = CameraClearFlags.SolidColor;
+            }
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = hemiSky;
+            RenderSettings.ambientEquatorColor = hemiEq;
+            RenderSettings.ambientGroundColor = hemiGround;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = fog;
+            RenderSettings.fogDensity = 0.012f;
+
+            if (_sunLight != null)
+            {
+                _sunLight.color = sunCol;
+                _sunLight.intensity = sunInt;
+                _sunLight.shadows = LightShadows.Soft;
+            }
+            _wandLight.intensity = wandInt;
+            foreach (var l in _lanternLights) l.intensity = lanternInt;
+            if (_starRends.Count > 0)
+            {
+                var mat = _starRends[0].sharedMaterial;
+                Color c = Palette.StarTint;
+                c.a = starAlpha;
+                mat.SetColor("_BaseColor", c);
+            }
+
+            if (burst)
+            {
+                var wp = GridToWorld(_px, _pz, _pElev);
+                SpawnBurst(wp + Vector3.up * 1.2f, 12, Palette.ParticleHearts);
+            }
+        }
+
+        // --- Dynamic Walkability & BFS Pathfinding (Zero Stranding + Prop Obstacles!) ---
+
+        private (int elev, RampDir ramp, string elevId, string slideId)? SurfaceAt(int ix, int iz)
+        {
+            if (ix < 0 || iz < 0 || ix >= _data.size || iz >= _data.size) return null;
+
+            foreach (var sb in _data.slideBlocks)
+            {
+                if (!_slides.TryGetValue(sb.id, out var rt)) continue;
+                if (Mathf.Abs(rt.t - rt.targetT) < 0.12f)
+                {
+                    int bx = sb.extended ? sb.bx : sb.ax;
+                    int bz = sb.extended ? sb.bz : sb.az;
+                    if (ix == bx && iz == bz) return (sb.elev, RampDir.None, null, sb.id);
+                }
+            }
+
+            foreach (var el in _data.elevators)
+            {
+                if (!_elevs.TryGetValue(el.id, out var rt)) continue;
+                if (ix == el.x && iz == el.z && Mathf.Abs(rt.t - rt.targetT) < 0.08f)
+                    return (el.currentUp ? el.highElev : el.lowElev, RampDir.None, el.id, null);
+                if (ix == el.x && iz == el.z) return null;
+            }
+
+            foreach (var br in _data.bridges)
+            {
+                if (!br.open) continue;
+                foreach (var t in br.tiles)
+                    if (ix == t.x && iz == t.y) return (t.z, RampDir.None, null, null);
+            }
+
+            var cell = _data.cells[iz, ix];
+            if (cell.tile == TileKind.Void || cell.tile == TileKind.Water || cell.elev <= 0) return null;
+
+            if (_data.castle != null)
+            {
+                if (Mathf.Abs(ix - _data.castle.x) <= 0.7f && Mathf.Abs(iz - _data.castle.z) <= 0.65f)
+                    return null;
+            }
+
+            foreach (var p in _data.props)
+            {
+                if (p.blocksWalk && Mathf.RoundToInt(p.x) == ix && Mathf.RoundToInt(p.z) == iz)
+                    return null;
+            }
+
+            return (cell.elev, cell.ramp, null, null);
+        }
+
+        private bool CanStep(int ax, int az, int bx, int bz)
+        {
+            var a = SurfaceAt(ax, az);
+            var b = SurfaceAt(bx, bz);
+            if (!a.HasValue || !b.HasValue) return false;
+            if (a.Value.elev == b.Value.elev) return true;
+
+            int dx = bx - ax, dz = bz - az;
+            RampDir dir = dz == -1 ? RampDir.N : dz == 1 ? RampDir.S : dx == 1 ? RampDir.E : RampDir.W;
+            RampDir opp = dir == RampDir.N ? RampDir.S : dir == RampDir.S ? RampDir.N : dir == RampDir.E ? RampDir.W : RampDir.E;
+
+            if (b.Value.elev == a.Value.elev + 1 && a.Value.ramp == dir) return true;
+            if (a.Value.elev == b.Value.elev + 1 && b.Value.ramp == opp) return true;
+            return false;
+        }
+
+        private List<Vector2Int> FindPath(float sx, float sz, int tx, int tz)
+        {
+            var start = new Vector2Int(Mathf.RoundToInt(sx), Mathf.RoundToInt(sz));
+            var goal = new Vector2Int(tx, tz);
+            var empty = new List<Vector2Int>();
+            if (start == goal || !SurfaceAt(goal.x, goal.y).HasValue) return empty;
+
+            var q = new Queue<Vector2Int>();
+            var parent = new Dictionary<Vector2Int, Vector2Int?>();
+            q.Enqueue(start);
+            parent[start] = null;
+            Vector2Int[] dirs = { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
+
+            while (q.Count > 0)
+            {
+                var c = q.Dequeue();
+                if (c == goal)
+                {
+                    var res = new List<Vector2Int>();
+                    Vector2Int? cur = goal;
+                    while (cur.HasValue && cur.Value != start)
+                    {
+                        res.Add(cur.Value);
+                        cur = parent[cur.Value];
+                    }
+                    res.Reverse();
+                    return res;
+                }
+                foreach (var d in dirs)
+                {
+                    var n = c + d;
+                    if (parent.ContainsKey(n)) continue;
+                    if (CanStep(c.x, c.y, n.x, n.y))
+                    {
+                        parent[n] = c;
+                        q.Enqueue(n);
+                    }
+                }
+            }
+            return empty;
+        }
+
+        private Vector3? HighlightRelevantMechanism(ChestData target)
+        {
+            // Highlight closed bridge, unaligned elevator, or unextended slide block nearest target
+            float bestDist = float.MaxValue;
+            Vector3? bestPos = null;
+            Vector3 tPos = GridToWorld(target.x, target.z, target.elev);
+
+            foreach (var br in _bridges.Values)
+            {
+                if (br.def.open) continue;
+                br.hintTimer = 2.6f;
+                Vector3 wp = GridToWorld(br.def.wheelX, br.def.wheelZ, br.def.wheelElev) + Vector3.up * 1.1f;
+                float d = Vector3.Distance(wp, tPos);
+                if (d < bestDist) { bestDist = d; bestPos = wp; }
+            }
+            foreach (var el in _elevs.Values)
+            {
+                if (el.def.highElev == target.elev && !el.def.currentUp)
+                {
+                    el.hintTimer = 2.6f;
+                    Vector3 wp = GridToWorld(el.def.wheelX, el.def.wheelZ, el.def.wheelElev) + Vector3.up * 1.1f;
+                    float d = Vector3.Distance(wp, tPos);
+                    if (d < bestDist) { bestDist = d; bestPos = wp; }
+                }
+            }
+            foreach (var sb in _slides.Values)
+            {
+                if (sb.def.elev != target.elev || sb.def.extended) continue;
+                sb.hintTimer = 2.6f;
+                Vector3 wp = GridToWorld(sb.def.ax, sb.def.az, sb.def.elev) + Vector3.up * 0.9f;
+                float d = Vector3.Distance(wp, tPos);
+                if (d < bestDist) { bestDist = d; bestPos = wp; }
+            }
+            return bestPos;
+        }
+
+        // --- Raycast Tap Handling ---
+
+        private void HandleWorldTap(Vector2 screenPos)
+        {
+            if (_mainCam == null) return;
+            Ray ray = _mainCam.ScreenPointToRay(screenPos);
+            var hits = Physics.RaycastAll(ray, 120f);
+            if (hits.Length == 0) return;
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+            foreach (var h in hits)
+            {
+                var hp = h.collider.GetComponent<HitProxy>();
+                if (hp == null) continue;
+                var info = hp.info;
+
+                switch (info.kind)
+                {
+                    case HitKind.Bubble:
+                        PopBubble(h.collider.transform);
+                        return;
+                    case HitKind.Cloud:
+                        SpawnBurst(h.point, 14, Palette.ParticleHearts);
+                        _audio.PlayChime("hop");
+                        return;
+                    case HitKind.Ansunet:
+                        TriggerTwirl();
+                        return;
+                    case HitKind.Hobbi:
+                        _hobbiHappyTimer = 1.3f;
+                        SpawnBurst(GridToWorld(_hx, _hz, _hElev) + Vector3.up * 0.5f, 12, Palette.ParticleHearts);
+                        _audio.PlayChime("hop");
+                        _audio.PlayRandomVoice(new[] { "hobbi", "hobbi_2" }, true);
+                        return;
+                    case HitKind.SlideBlock:
+                        ToggleSlideBlock(info.id);
+                        return;
+                    case HitKind.Elevator:
+                    case HitKind.ElevWheel:
+                        ToggleElevator(info.id);
+                        return;
+                    case HitKind.BridgeWheel:
+                        ToggleBridge(info.id);
+                        return;
+                    case HitKind.Pluck:
+                        PluckPatch(info.id);
+                        return;
+                    case HitKind.Chest:
+                    case HitKind.Rose:
+                    case HitKind.CastleGate:
+                        HandleGoalTap(info);
+                        return;
+                    case HitKind.Creature:
+                        if (_creatures.TryGetValue(info.id, out var crt))
+                        {
+                            crt.reactTimer = 1.25f;
+                            SpawnBurst(crt.spriteTr.position + Vector3.up * 0.3f, 12, Palette.ParticleHearts);
+                            _audio.PlayChime(crt.def.isUnicorn ? "bridge" : "hop");
+                            _audio.PlayVoice(crt.def.voiceKey, true);
+                            if (crt.def.isFairy) SummonFairyHint();
+                        }
+                        return;
+                    case HitKind.Prop:
+                        if (_props.TryGetValue(info.id, out var prt))
+                        {
+                            prt.shakeTimer = 0.8f;
+                            Vector3 wp = GridToWorld(info.x, info.z, info.elev);
+                            if (info.propKind == "prop_mushroom_cluster")
+                            {
+                                _audio.PlayMarimba(_marimbaIdx++);
+                                SpawnBurst(wp + Vector3.up * 0.5f, 10, Palette.Rainbow);
+                            }
+                            else
+                            {
+                                _audio.PlayBirdChirp();
+                                SpawnBurst(wp + Vector3.up * 1.2f, 12, Palette.ParticlePetals);
+                            }
+                        }
+                        return;
+                    case HitKind.Water:
+                        SpawnBurst(GridToWorld(info.x, info.z, info.elev) + Vector3.up * 0.2f, 12, Palette.ParticleWater);
+                        _audio.PlayRibbit();
+                        _audio.PlayVoice("frog_ribbit", true);
+                        return;
+                    case HitKind.Tile:
+                        SetMoveGoal(info.x, info.z, null);
+                        ShowTapRing(info.x, info.z, info.elev);
+                        _audio.PlayChime("tap");
+                        return;
+                }
+            }
+        }
+
+        private void HandleGoalTap(HitInfo info)
+        {
+            var path = FindPath(_px, _pz, info.x, info.z);
+            float dist = Vector2.Distance(new Vector2(_px, _pz), new Vector2(info.x, info.z));
+            if (dist < 1.35f)
+            {
+                ExecutePendingAction(info);
+                return;
+            }
+            if (path.Count > 0)
+            {
+                _path.Clear();
+                _path.AddRange(path);
+                _pendingAction = info;
+                ShowTapRing(info.x, info.z, SurfaceAt(info.x, info.z)?.elev ?? 1);
+                _audio.PlayChime("tap");
+            }
+            else if (info.kind == HitKind.Chest)
+            {
+                // Smart toddler UX: pulse the switch/block/elevator needed instead of silence!
+                var c = _data.chests.Find(x => x.id == info.id);
+                if (c != null) HighlightRelevantMechanism(c);
+                _audio.PlayChime("hop");
+                _audio.PlayVoice("fairy_hint", true);
+            }
+            else
+            {
+                _audio.PlayChime("hop");
+            }
+        }
+
+        private void SetMoveGoal(int tx, int tz, HitInfo? action)
+        {
+            var path = FindPath(_px, _pz, tx, tz);
+            _path.Clear();
+            _path.AddRange(path);
+            _pendingAction = action;
+        }
+
+        private void ToggleSlideBlock(string id)
+        {
+            if (!_slides.TryGetValue(id, out var rt)) return;
+            var sb = rt.def;
+            int oldX = sb.extended ? sb.bx : sb.ax;
+            int oldZ = sb.extended ? sb.bz : sb.az;
+            bool riding = Mathf.RoundToInt(_px) == oldX && Mathf.RoundToInt(_pz) == oldZ && Mathf.Abs(_pElev - sb.elev) < 0.2f;
+
+            sb.extended = !sb.extended;
+            rt.targetT = sb.extended ? 1f : 0f;
+            _path.Clear();
+            if (riding) _ridingSlideId = id;
+
+            int nx = sb.extended ? sb.bx : sb.ax;
+            int nz = sb.extended ? sb.bz : sb.az;
+            SpawnBurst(GridToWorld(nx, nz, sb.elev) + Vector3.up * 0.4f, 12, new[] { sb.color, Palette.GoldAccent, Palette.PureWhite });
+            _audio.PlayMarimba(sb.extended ? 4 : 1);
+            _audio.PlayChime("bridge");
+        }
+
+        private void ToggleElevator(string id)
+        {
+            if (!_elevs.TryGetValue(id, out var rt)) return;
+            var el = rt.def;
+            el.currentUp = !el.currentUp;
+            rt.targetT = el.currentUp ? 1f : 0f;
+            rt.spinTimer = 1.6f;
+            _path.Clear();
+
+            if (Mathf.RoundToInt(_px) == el.x && Mathf.RoundToInt(_pz) == el.z)
+                _ridingElevId = id;
+
+            Vector3 wp = GridToWorld(el.x, el.z, el.currentUp ? el.highElev : el.lowElev);
+            SpawnBurst(wp + Vector3.up * 0.4f, 12, Palette.ParticlePetals);
+            _audio.PlayChime("bridge");
+            _audio.PlayVoice("stairs_up", true);
+        }
+
+        private void ToggleBridge(string id)
+        {
+            if (!_bridges.TryGetValue(id, out var rt)) return;
+            var br = rt.def;
+            // Zero-stranding safeguard: never fold bridge out from under Ansunet!
+            if (br.open)
+            {
+                foreach (var t in br.tiles)
+                {
+                    if (Mathf.RoundToInt(_px) == t.x && Mathf.RoundToInt(_pz) == t.y)
+                    {
+                        SpawnBurst(GridToWorld(_px, _pz, _pElev) + Vector3.up * 0.5f, 8, Palette.Rainbow);
+                        _audio.PlayBounce();
+                        return;
+                    }
+                }
+            }
+
+            br.open = !br.open;
+            rt.targetT = br.open ? 1f : 0f;
+            rt.spinTimer = 1.8f;
+            _path.Clear();
+            foreach (var t in br.tiles)
+                SpawnBurst(GridToWorld(t.x, t.y, t.z) + Vector3.up * 0.3f, 12, Palette.Rainbow);
+            _audio.PlayChime("bridge");
+            if (br.open) _audio.PlayVoice("bridge_open", true);
+        }
+
+        private void PluckPatch(string id)
+        {
+            var pl = _data.pluckPatches.Find(x => x.id == id);
+            if (pl == null || pl.plucked) return;
+            pl.plucked = true;
+            _pluckedPatches.Add(id);
+            if (_plucks.TryGetValue(id, out var go))
+            {
+                Destroy(go);
+                _plucks.Remove(id);
+            }
+            Vector3 wp = GridToWorld(pl.x, pl.z, pl.elev);
+            _audio.PlayBounce();
+            if (pl.reward == PluckReward.Bubbles)
+            {
+                for (int i = 0; i < 6; i++) SpawnBubble();
+                SpawnBurst(wp + Vector3.up * 0.5f, 14, Palette.ParticleWater);
+            }
+            else if (pl.reward == PluckReward.Rose)
+            {
+                _collectedRoses.Add("pluck_rose_" + pl.id);
+                SpawnBurst(wp + Vector3.up * 0.6f, 16, Palette.ParticleRose);
+                _audio.PlayChime("rose");
+            }
+            else if (pl.reward == PluckReward.Butterflies)
+            {
+                SpawnBurst(wp + Vector3.up * 0.6f, 18, Palette.ParticlePetals);
+                _audio.PlayVoice("butterfly", true);
+            }
+            else
+            {
+                SpawnBurst(wp + Vector3.up * 0.6f, 18, Palette.Rainbow);
+                _audio.PlayChime("dress");
+            }
+            SaveState();
+            EmitHud();
+        }
+
+        private void CollectRose(string id)
+        {
+            var r = _data.roses.Find(x => x.id == id);
+            if (r == null || r.collected) return;
+            r.collected = true;
+            _collectedRoses.Add(id);
+            if (_roses.TryGetValue(id, out var go))
+            {
+                Destroy(go);
+                _roses.Remove(id);
+            }
+            SpawnBurst(GridToWorld(r.x, r.z, r.elev) + Vector3.up * 0.5f, 12, Palette.ParticleRose);
+            _audio.PlayChime("rose");
+            _audio.PlayRandomVoice(new[] { "rose_1", "rose_2", "rose_3", "rose_4" });
+            SaveState();
+            EmitHud();
+        }
+
+        private void OpenChest(string id)
+        {
+            var c = _data.chests.Find(x => x.id == id);
+            if (c == null || c.opened) return;
+            c.opened = true;
+            _openedChests.Add(id);
+
+            if (_chests.TryGetValue(id, out var rt))
+            {
+                var tex = LoadSpriteTex("chest_open");
+                if (tex != null) rt.spriteRend.sharedMaterial.SetTexture("_BaseMap", tex);
+                if (rt.halo != null) { Destroy(rt.halo); rt.halo = null; }
+                if (rt.crown != null) { Destroy(rt.crown); rt.crown = null; }
+            }
+
+            Vector3 wp = GridToWorld(c.x, c.z, c.elev);
+            SpawnBurst(wp + Vector3.up * 0.8f, c.isCrownFinale ? 28 : 20, Palette.Rainbow);
+            SpawnBurst(wp + Vector3.up * 0.6f, 14, Palette.ParticleHearts);
+            _camRig.Shake(0.28f);
+            _twirlTimer = 1.0f;
+            _hobbiHappyTimer = 1.6f;
+
+            if (c.outfitId.HasValue)
+            {
+                bool isNew = _unlockedOutfits.Add(c.outfitId.Value);
+                _equippedOutfit = c.outfitId.Value;
+                _audio.PlayChime("dress");
+                _audio.PlayVoice("dress_found", true);
+                if (isNew) OnOutfitUnlocked?.Invoke(c.outfitId.Value);
+            }
+            else
+            {
+                if (c.surprise == SurpriseKind.BubbleBurst) for (int i = 0; i < 6; i++) SpawnBubble();
+                if (c.surprise == SurpriseKind.RoseBurst) _collectedRoses.Add("chest_bonus_" + id);
+                _audio.PlayChime("dress");
+                _audio.PlayVoice("chest_surprise", true);
+            }
+
+            if (c.isCrownFinale)
+            {
+                _completedDioramas.Add(_currentId);
+                _audio.PlayChime("fanfare");
+            }
+            SaveState();
+            EmitHud();
+        }
+
+        private void ExecutePendingAction(HitInfo info)
+        {
+            if (info.kind == HitKind.Chest) OpenChest(info.id);
+            else if (info.kind == HitKind.Rose) CollectRose(info.id);
+            else if (info.kind == HitKind.CastleGate) RequestEnterCastle();
+        }
+
+        private void PopBubble(Transform tr)
+        {
+            int idx = _bubbles.FindIndex(b => b.tr == tr);
+            if (idx < 0) return;
+            var b = _bubbles[idx];
+            Vector3 pos = b.tr.position;
+            Destroy(b.tr.gameObject);
+            _bubbles.RemoveAt(idx);
+            _bubbleStreak = (Time.time - _lastBubblePopTime < 1.8f) ? _bubbleStreak + 1 : 0;
+            _lastBubblePopTime = Time.time;
+            SpawnBurst(pos, 10, Palette.ParticleWater);
+            _audio.PlayBubblePop(_bubbleStreak);
+            SpawnBubble();
+        }
+
+        private void ShowTapRing(int x, int z, int elev)
+        {
+            _tapRing.localPosition = GridToWorld(x, z, elev) + Vector3.up * 0.04f;
+            _tapRingTimer = 0.55f;
+        }
+
+        // --- Per-Frame Simulation ---
+
+        private void Update()
+        {
+            if (!_initialized || DollhouseOpen) return;
+            float dt = Mathf.Min(0.05f, Time.deltaTime);
+            float tNow = Time.time;
+            if (_castleCooldown > 0f) _castleCooldown -= dt;
+
+            // Gentle floating island hover
+            _islandRoot.localPosition = new Vector3(0f, Mathf.Sin(tNow * 1.1f) * 0.06f, 0f);
+
+            // Slide blocks & riding
+            foreach (var rt in _slides.Values)
+            {
+                var sb = rt.def;
+                if (Mathf.Abs(rt.t - rt.targetT) > 0.001f)
+                {
+                    float step = dt * 2.2f;
+                    rt.t = rt.t < rt.targetT ? Mathf.Min(rt.targetT, rt.t + step) : Mathf.Max(rt.targetT, rt.t - step);
+                    float e = EaseInOut(rt.t);
+                    float gx = Mathf.Lerp(sb.ax, sb.bx, e);
+                    float gz = Mathf.Lerp(sb.az, sb.bz, e);
+                    rt.go.transform.localPosition = GridToWorld(gx, gz, sb.elev);
+                    if (_ridingSlideId == sb.id)
+                    {
+                        _px = gx; _pz = gz; _pElev = sb.elev;
+                        if (Mathf.Abs(rt.t - rt.targetT) < 0.01f) _ridingSlideId = null;
+                    }
+                }
+                if (rt.hintTimer > 0f)
+                {
+                    rt.hintTimer -= dt;
+                    float s = 0.46f + Mathf.Abs(Mathf.Sin(tNow * 9f)) * 0.16f;
+                    rt.glow.transform.localScale = new Vector3(s, 0.06f, s);
+                }
+                else
+                {
+                    rt.glow.transform.localScale = new Vector3(0.46f, 0.04f, 0.46f);
+                }
+            }
+
+            // Elevators & riding
+            foreach (var rt in _elevs.Values)
+            {
+                var el = rt.def;
+                if (Mathf.Abs(rt.t - rt.targetT) > 0.001f)
+                {
+                    float step = dt * 0.85f;
+                    rt.t = rt.t < rt.targetT ? Mathf.Min(rt.targetT, rt.t + step) : Mathf.Max(rt.targetT, rt.t - step);
+                    float elev = Mathf.Lerp(el.lowElev, el.highElev, EaseInOut(rt.t));
+                    rt.platform.transform.localPosition = GridToWorld(el.x, el.z, elev);
+                    if (_ridingElevId == el.id)
+                    {
+                        _pElev = elev;
+                        _hElev = elev;
+                        if (Mathf.Abs(rt.t - rt.targetT) < 0.01f) _ridingElevId = null;
+                    }
+                }
+                float spin = (rt.spinTimer > 0f || rt.hintTimer > 0f) ? 280f : 38f;
+                rt.wheelHub.Rotate(0f, spin * dt, 0f);
+                if (rt.spinTimer > 0f) rt.spinTimer -= dt;
+                if (rt.hintTimer > 0f) rt.hintTimer -= dt;
+            }
+
+            // Bridges
+            foreach (var rt in _bridges.Values)
+            {
+                if (Mathf.Abs(rt.t - rt.targetT) > 0.001f)
+                {
+                    float step = dt * 1.9f;
+                    rt.t = rt.t < rt.targetT ? Mathf.Min(rt.targetT, rt.t + step) : Mathf.Max(rt.targetT, rt.t - step);
+                    for (int i = 0; i < rt.slats.Count; i++)
+                    {
+                        float delay = (i / (float)Mathf.Max(1, rt.slats.Count)) * 0.45f;
+                        float localT = Mathf.Clamp01((rt.t - delay) / 0.55f);
+                        bool vis = localT > 0.02f;
+                        rt.slats[i].SetActive(vis);
+                        if (vis)
+                        {
+                            float e = EaseInOut(localT);
+                            rt.slats[i].transform.localScale = new Vector3(0.96f * e, 0.12f * e, 0.16f * e);
+                        }
+                    }
+                }
+                float spin = (rt.spinTimer > 0f || rt.hintTimer > 0f) ? 280f : 38f;
+                rt.wheelHub.Rotate(0f, spin * dt, 0f);
+                if (rt.spinTimer > 0f) rt.spinTimer -= dt;
+                if (rt.hintTimer > 0f) rt.hintTimer -= dt;
+            }
+
+            // Pluck ribbons, roses, chests (anchored sine — zero drift!)
+            foreach (var kv in _plucks)
+            {
+                var p = _data.pluckPatches.Find(x => x.id == kv.Key);
+                if (p != null)
+                {
+                    kv.Value.transform.localPosition = GridToWorld(p.x, p.z, p.elev) + Vector3.up * (Mathf.Sin(tNow * 3.5f + p.x) * 0.05f);
+                    kv.Value.transform.Rotate(0f, 52f * dt, 0f);
+                }
+            }
+            foreach (var kv in _roses)
+            {
+                var r = _data.roses.Find(x => x.id == kv.Key);
+                if (r != null)
+                {
+                    kv.Value.transform.localPosition = GridToWorld(r.x, r.z, r.elev) + Vector3.up * (0.48f + Mathf.Sin(tNow * 3f + r.x) * 0.08f);
+                    FaceCameraY(kv.Value.transform);
+                }
+            }
+            foreach (var rt in _chests.Values)
+            {
+                FaceCameraY(rt.go.transform);
+                if (rt.halo != null)
+                {
+                    float s = 0.84f + Mathf.Sin(tNow * 3.2f) * 0.11f;
+                    rt.halo.transform.localScale = new Vector3(s, 0.015f, s);
+                }
+                if (rt.crown != null)
+                {
+                    rt.crown.transform.Rotate(0f, 115f * dt, 0f);
+                    Vector3 cp = rt.crown.transform.localPosition;
+                    rt.crown.transform.localPosition = new Vector3(cp.x, rt.crownBaseY + Mathf.Sin(tNow * 3.4f) * 0.10f, cp.z);
+                }
+            }
+            foreach (var cr in _creatures.Values)
+            {
+                float hop = cr.reactTimer > 0f ? Mathf.Abs(Mathf.Sin(cr.reactTimer * 14f)) * 0.30f : 0f;
+                if (cr.reactTimer > 0f) cr.reactTimer -= dt;
+                cr.spriteTr.localPosition = new Vector3(0f, cr.baseY + Mathf.Sin(tNow * 2.4f + cr.phase) * 0.06f + hop, 0f);
+                FaceCameraY(cr.spriteTr);
+            }
+            foreach (var prt in _props.Values)
+            {
+                FaceCameraY(prt.tr.GetChild(0));
+                if (prt.shakeTimer > 0f)
+                {
+                    prt.shakeTimer -= dt;
+                    prt.tr.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(tNow * 36f) * 6f * prt.shakeTimer);
+                }
+                else prt.tr.localRotation = Quaternion.identity;
+            }
+
+            foreach (var fl in _castleFlags)
+                fl.localRotation = Quaternion.Euler(0f, Mathf.Sin(tNow * 3.8f) * 18f, 0f);
+
+            foreach (var d in _drops)
+            {
+                d.t = Mathf.Repeat(d.t + dt * d.speed, 1f);
+                float y = Mathf.Lerp(d.topY, d.botY, d.t);
+                float ox = (d.face == RampDir.N || d.face == RampDir.S) ? d.off : 0f;
+                float oz = (d.face == RampDir.E || d.face == RampDir.W) ? d.off : 0f;
+                d.tr.localPosition = new Vector3(d.bx + ox, y, d.bz + oz);
+            }
+
+            foreach (var c in _clouds)
+            {
+                c.angle += dt * c.speed;
+                c.tr.position = new Vector3(Mathf.Cos(c.angle) * c.radius, c.y + Mathf.Sin(tNow * 0.7f + c.phase) * 0.2f, Mathf.Sin(c.angle) * c.radius);
+            }
+
+            foreach (var b in _bubbles)
+            {
+                b.y += b.speedY * dt;
+                if (b.y > 6.8f) b.y = 0.6f;
+                b.tr.localPosition = new Vector3(b.x + Mathf.Sin(tNow * 1.4f + b.phase) * 0.22f, b.y, b.z + Mathf.Cos(tNow * 1.1f + b.phase) * 0.22f);
+                FaceCameraY(b.tr);
+            }
+
+            if (_tapRingTimer > 0f)
+            {
+                _tapRingTimer = Mathf.Max(0f, _tapRingTimer - dt);
+                float p = 1f - _tapRingTimer / 0.55f;
+                _tapRing.localScale = new Vector3(0.5f + p * 0.85f, 0.02f, 0.5f + p * 0.85f);
+                Color c = Palette.GoldAccent; c.a = (1f - p) * 0.85f;
+                _tapRingRend.sharedMaterial.SetColor("_BaseColor", c);
+            }
+            else
+            {
+                Color c = Palette.GoldAccent; c.a = 0f;
+                _tapRingRend.sharedMaterial.SetColor("_BaseColor", c);
+            }
+
+            if (_fairyActive)
+            {
+                _fairyTimer -= dt;
+                Vector3 tgt = _fairyTarget + Vector3.up * Mathf.Sin(tNow * 4.5f) * 0.16f;
+                _fairyOrb.transform.localPosition = Vector3.Lerp(_fairyOrb.transform.localPosition, tgt, Mathf.Clamp01(dt * 3.2f));
+                if (_fairyTimer <= 0f) { _fairyActive = false; _fairyOrb.SetActive(false); }
+            }
+
+            // Particles
+            for (int i = _particles.Count - 1; i >= 0; i--)
+            {
+                var p = _particles[i];
+                p.age += dt;
+                if (p.age >= p.life)
+                {
+                    Destroy(p.rend.sharedMaterial);
+                    Destroy(p.tr.gameObject);
+                    _particles.RemoveAt(i);
+                    continue;
+                }
+                p.vel.y -= p.gravity * dt;
+                p.tr.localPosition += p.vel * dt;
+                p.tr.Rotate(p.spin * dt, p.spin * dt, 0f);
+                float f = 1f - p.age / p.life;
+                p.tr.localScale = Vector3.one * (p.baseScale * f);
+                Color c = p.color; c.a = f;
+                p.rend.sharedMaterial.SetColor("_BaseColor", c);
+            }
+
+            UpdateCharacters(dt);
+        }
+
+        private void UpdateCharacters(float dt)
+        {
+            if (_path.Count > 0 && _ridingElevId == null && _ridingSlideId == null)
+            {
+                var next = _path[0];
+                float dx = next.x - _px, dz = next.y - _pz;
+                float d = Mathf.Sqrt(dx * dx + dz * dz);
+                const float spd = 3.35f;
+                if (d <= spd * dt)
+                {
+                    _px = next.x; _pz = next.y;
+                    _path.RemoveAt(0);
+                    var surf = SurfaceAt(next.x, next.y);
+                    if (surf.HasValue) _pElev = surf.Value.elev;
+                    _pMoving = _path.Count > 0;
+
+                    foreach (var r in _data.roses)
+                        if (!r.collected && Mathf.Abs(_px - r.x) < 0.72f && Mathf.Abs(_pz - r.z) < 0.72f)
+                            CollectRose(r.id);
+                    foreach (var c in _data.chests)
+                        if (!c.opened && Mathf.Abs(_px - c.x) < 0.72f && Mathf.Abs(_pz - c.z) < 0.72f)
+                            OpenChest(c.id);
+                }
+                else
+                {
+                    _px += (dx / d) * spd * dt;
+                    _pz += (dz / d) * spd * dt;
+                    _pDirX = dx / d; _pDirZ = dz / d;
+                    _pMoving = true;
+                    _walkPhase += dt * 11f;
+                    var surf = SurfaceAt(next.x, next.y);
+                    if (surf.HasValue) _pElev = Mathf.Lerp(_pElev, surf.Value.elev, Mathf.Clamp01(dt * 8f));
+                }
+            }
+            else
+            {
+                _pMoving = false;
+                if (_pendingAction.HasValue)
+                {
+                    var pa = _pendingAction.Value;
+                    if (Vector2.Distance(new Vector2(_px, _pz), new Vector2(pa.x, pa.z)) < 1.35f)
+                        ExecutePendingAction(pa);
+                    _pendingAction = null;
+                }
+            }
+
+            if (_twirlTimer > 0f) _twirlTimer = Mathf.Max(0f, _twirlTimer - dt);
+            float twirlProg = _twirlTimer > 0f ? 1f - _twirlTimer / 0.9f : 0f;
+            float jump = twirlProg > 0f ? Mathf.Sin(twirlProg * Mathf.PI) * 0.42f : 0f;
+
+            Vector3 pwp = GridToWorld(_px, _pz, _pElev);
+            _playerGroup.transform.localPosition = pwp;
+            _playerQuad.transform.localPosition = new Vector3(0f, 0.80f + jump, 0f);
+            FaceCameraY(_playerQuad.transform);
+            _wandLight.transform.localPosition = pwp + Vector3.up * 1.35f;
+
+            string[] twirlOrder = { "se", "s", "sw", "w", "nw", "n", "ne", "e" };
+            string pDir = twirlProg > 0f ? twirlOrder[Mathf.FloorToInt(twirlProg * 8f) % 8] : PickCamDir8(_pDirX, _pDirZ);
+            string pKey = _equippedOutfit + "_" + pDir;
+            if (_lastPlayerKey != pKey)
+            {
+                var tex = LoadWalkTex(pKey);
+                if (tex != null) _playerMat.SetTexture("_BaseMap", tex);
+                _lastPlayerKey = pKey;
+            }
+            int pFrame = _pMoving ? Mathf.FloorToInt(_walkPhase) % 8 : 2;
+            _playerMat.SetTextureOffset("_BaseMap", new Vector2(pFrame / 8f, 0f));
+
+            // Hobbi cheerfully hops behind!
+            float thx = _px - _pDirX * 0.72f;
+            float thz = _pz - _pDirZ * 0.72f;
+            float hdx = thx - _hx, hdz = thz - _hz;
+            float hd = Mathf.Sqrt(hdx * hdx + hdz * hdz);
+            if (hd > 0.2f && _ridingElevId == null && _ridingSlideId == null)
+            {
+                float hs = Mathf.Min(hd, 3.05f * dt);
+                _hx += (hdx / hd) * hs;
+                _hz += (hdz / hd) * hs;
+                _hDirX = hdx / hd; _hDirZ = hdz / hd;
+                _hopPhase += dt * 11f;
+                _hElev = Mathf.Lerp(_hElev, _pElev, Mathf.Clamp01(dt * 8f));
+            }
+            else if (_hobbiHappyTimer > 0f) _hopPhase += dt * 12f;
+            else _hopPhase = 0f;
+            if (_hobbiHappyTimer > 0f) _hobbiHappyTimer -= dt;
+
+            float hopY = _hobbiHappyTimer > 0f ? Mathf.Abs(Mathf.Sin(_hobbiHappyTimer * 12f)) * 0.34f : Mathf.Abs(Mathf.Sin(_hopPhase)) * 0.16f;
+            _hobbiGroup.transform.localPosition = GridToWorld(_hx, _hz, _hElev);
+            _hobbiQuad.transform.localPosition = new Vector3(0f, 0.48f + hopY, 0f);
+            FaceCameraY(_hobbiQuad.transform);
+
+            string hDir = PickCamDir8(_hDirX, _hDirZ);
+            string hKey = "hobbi_" + hDir;
+            if (_lastHobbiKey != hKey)
+            {
+                var tex = LoadWalkTex(hKey);
+                if (tex != null) _hobbiMat.SetTexture("_BaseMap", tex);
+                _lastHobbiKey = hKey;
+            }
+            int hFrame = hopY > 0.03f ? Mathf.FloorToInt(_hopPhase) % 8 : 0;
+            _hobbiMat.SetTextureOffset("_BaseMap", new Vector2(hFrame / 8f, 0f));
+        }
+
+        private string PickCamDir8(float dx, float dz)
+        {
+            if (_mainCam == null) return "s";
+            Vector3 fwd = _mainCam.transform.forward; fwd.y = 0f;
+            if (fwd.sqrMagnitude < 0.0001f) fwd = new Vector3(-1f, 0f, -1f);
+            fwd.Normalize();
+            Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+            float sx = dx * right.x + dz * right.z;
+            float sy = -(dx * fwd.x + dz * fwd.z);
+            if (Mathf.Sqrt(sx * sx + sy * sy) < 0.01f) return "s";
+            float deg = (Mathf.Atan2(sy, sx) * Mathf.Rad2Deg + 360f) % 360f;
+            return DioramaLevels.Dir8[Mathf.RoundToInt(deg / 45f) % 8];
+        }
+
+        private void FaceCameraY(Transform tr)
+        {
+            if (_mainCam == null) return;
+            Vector3 dir = _mainCam.transform.position - tr.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.001f)
+                tr.rotation = Quaternion.LookRotation(-dir.normalized, Vector3.up);
+        }
+
+        private static float EaseInOut(float t) => t < 0.5f ? 4f * t * t * t : 1f - Mathf.Pow(-2f * t + 2f, 3f) * 0.5f;
+
+        // --- Persistence (PlayerPrefs) ---
+
+        [Serializable]
+        private class SavePayload
+        {
+            public int currentDiorama;
+            public List<int> unlockedOutfits = new List<int>();
+            public int equippedOutfit;
+            public List<string> openedChests = new List<string>();
+            public List<string> collectedRoses = new List<string>();
+            public List<string> pluckedPatches = new List<string>();
+            public List<int> completedDioramas = new List<int>();
+            public int timeOfDay;
+            public int lang;
+            public bool muted;
+            public bool freeRoam;
+        }
+
+        private void SaveState()
+        {
+            var s = new SavePayload
+            {
+                currentDiorama = (int)_currentId,
+                equippedOutfit = (int)_equippedOutfit,
+                openedChests = new List<string>(_openedChests),
+                collectedRoses = new List<string>(_collectedRoses),
+                pluckedPatches = new List<string>(_pluckedPatches),
+                timeOfDay = (int)_timeOfDay,
+                lang = _audio != null ? (int)_audio.Language : 0,
+                muted = _audio != null && _audio.Muted,
+                freeRoam = _freeRoam,
+            };
+            foreach (var o in _unlockedOutfits) s.unlockedOutfits.Add((int)o);
+            foreach (var d in _completedDioramas) s.completedDioramas.Add((int)d);
+            PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(s));
+            PlayerPrefs.Save();
+        }
+
+        private void LoadState()
+        {
+            string raw = PlayerPrefs.GetString(SaveKey, "");
+            if (string.IsNullOrEmpty(raw)) return;
+            try
+            {
+                var s = JsonUtility.FromJson<SavePayload>(raw);
+                if (s == null) return;
+                _currentId = (DioramaId)Mathf.Clamp(s.currentDiorama, 0, 2);
+                _unlockedOutfits.Clear();
+                if (s.unlockedOutfits != null && s.unlockedOutfits.Count > 0)
+                    foreach (var o in s.unlockedOutfits) _unlockedOutfits.Add((OutfitId)o);
+                else
+                    _unlockedOutfits.Add(OutfitId.starter);
+                _equippedOutfit = (OutfitId)s.equippedOutfit;
+                if (s.openedChests != null) foreach (var c in s.openedChests) _openedChests.Add(c);
+                if (s.collectedRoses != null) foreach (var r in s.collectedRoses) _collectedRoses.Add(r);
+                if (s.pluckedPatches != null) foreach (var p in s.pluckedPatches) _pluckedPatches.Add(p);
+                if (s.completedDioramas != null) foreach (var d in s.completedDioramas) _completedDioramas.Add((DioramaId)d);
+                _timeOfDay = (TimeOfDay)Mathf.Clamp(s.timeOfDay, 0, 2);
+                _freeRoam = s.freeRoam;
+                if (_audio != null)
+                {
+                    _audio.SetLanguage((VoiceLang)Mathf.Clamp(s.lang, 0, 2));
+                    _audio.SetMuted(s.muted);
+                }
+            }
+            catch { }
+        }
+        private static GameObject CreateShapeGO(string name, Mesh mesh, bool withCollider = false)
+        {
+            var go = new GameObject(name);
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>();
+            if (withCollider)
+            {
+                var sc = go.AddComponent<SphereCollider>();
+                sc.radius = 0.7f;
+            }
+            return go;
+        }
+    }
+
+    internal static class MeshHelper
+    {
+        private static Mesh _octa;
+        private static readonly Dictionary<int, Mesh> _cones = new Dictionary<int, Mesh>();
+
+        public static Mesh Octahedron()
+        {
+            if (_octa != null) return _octa;
+            Vector3 top = new Vector3(0, 0.5f, 0), bot = new Vector3(0, -0.5f, 0);
+            Vector3 px = new Vector3(0.5f, 0, 0), nx = new Vector3(-0.5f, 0, 0);
+            Vector3 pz = new Vector3(0, 0, 0.5f), nz = new Vector3(0, 0, -0.5f);
+            Vector3[] verts = { top, pz, px, top, px, nz, top, nz, nx, top, nx, pz, bot, px, pz, bot, nz, px, bot, nx, nz, bot, pz, nx };
+            int[] tris = new int[verts.Length];
+            for (int i = 0; i < tris.Length; i++) tris[i] = i;
+            _octa = new Mesh { name = "Octahedron", vertices = verts, triangles = tris };
+            _octa.RecalculateNormals();
+            return _octa;
+        }
+
+        public static Mesh Cone(int segs = 14)
+        {
+            if (_cones.TryGetValue(segs, out var existing)) return existing;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            Vector3 apex = new Vector3(0f, 0.5f, 0f);
+            Vector3 baseCenter = new Vector3(0f, -0.5f, 0f);
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = (i / (float)segs) * Mathf.PI * 2f;
+                float a1 = ((i + 1) / (float)segs) * Mathf.PI * 2f;
+                Vector3 p0 = new Vector3(Mathf.Cos(a0) * 0.5f, -0.5f, Mathf.Sin(a0) * 0.5f);
+                Vector3 p1 = new Vector3(Mathf.Cos(a1) * 0.5f, -0.5f, Mathf.Sin(a1) * 0.5f);
+                int idx = verts.Count;
+                verts.Add(apex); verts.Add(p1); verts.Add(p0);
+                tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
+                int bi = verts.Count;
+                verts.Add(baseCenter); verts.Add(p0); verts.Add(p1);
+                tris.Add(bi); tris.Add(bi + 1); tris.Add(bi + 2);
+            }
+            var m = new Mesh { name = "Cone_" + segs, vertices = verts.ToArray(), triangles = tris.ToArray() };
+            m.RecalculateNormals();
+            _cones[segs] = m;
+            return m;
+        }
+    }
+}
