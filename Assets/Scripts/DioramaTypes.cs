@@ -42,6 +42,12 @@ namespace Schloss
         crown_gown,
     }
 
+    public enum HeroId
+    {
+        Ansunet,
+        Mathilda,
+    }
+
     public enum TimeOfDay
     {
         Morning,
@@ -219,6 +225,7 @@ namespace Schloss
         public int totalRoses;
         public List<OutfitId> unlockedOutfits = new List<OutfitId>();
         public OutfitId equippedOutfit;
+        public HeroId selectedHero;
         public TimeOfDay timeOfDay;
         public bool muted;
         public VoiceLang lang;

@@ -76,6 +76,8 @@ namespace Schloss
         private Image _parentRing;
         private Text _freeRoamLabel;
         private readonly Dictionary<VoiceLang, Button> _langBtns = new Dictionary<VoiceLang, Button>();
+        private readonly Dictionary<HeroId, Image> _splashHeroImgs = new Dictionary<HeroId, Image>();
+        private readonly Dictionary<HeroId, Image> _wardHeroImgs = new Dictionary<HeroId, Image>();
         private Text _resetBtnText;
         private bool _resetArmed;
         private float _resetTimer;
@@ -195,14 +197,39 @@ namespace Schloss
             Stretch(_splashPanel.GetComponent<RectTransform>());
 
             var card = MakeImage("SplashCard", _splashPanel.transform, _cardSprite, Palette.PureWhite, true);
-            SetRect(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(420f, 470f));
+            SetRect(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620f, 490f));
 
-            var hero = MakeImage("HeroArt", card.transform, LoadSprite("icon-512"), Palette.PureWhite, false);
-            hero.preserveAspect = true;
-            SetRect(hero.rectTransform, new Vector2(0.5f, 0.64f), new Vector2(0.5f, 0.64f), Vector2.zero, new Vector2(240f, 240f));
+            var title = MakeText("Title", card.transform, "Das Schloss auf dem Berg", 30, Palette.UiPinkDeep, FontStyle.Bold);
+            SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -48f), new Vector2(540f, 52f));
 
-            var title = MakeText("Title", card.transform, "Das Schloss auf dem Berg", 28, Palette.UiPinkDeep, FontStyle.Bold);
-            SetRect(title.rectTransform, new Vector2(0.5f, 0.31f), new Vector2(0.5f, 0.31f), Vector2.zero, new Vector2(380f, 52f));
+            HeroId[] heroes = { HeroId.Ansunet, HeroId.Mathilda };
+            string[] labels = { "Ansunet & Hobbi", "Mathilda & Owley" };
+            string[] sprites = { "hero_card_ansunet", "hero_card_mathilda" };
+            float[] xs = { -138f, 138f };
+            _splashHeroImgs.Clear();
+            for (int i = 0; i < 2; i++)
+            {
+                var captured = heroes[i];
+                var hBtn = MakeButton("HeroCard_" + captured, card.transform, _cardSprite, "", 16, Palette.UiInk, () =>
+                {
+                    _game?.SelectHero(captured, false);
+                    _game?.Audio?.PlayChime("tap");
+                    RefreshHeroSelectors();
+                });
+                SetRect(hBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.52f), new Vector2(0.5f, 0.52f), new Vector2(xs[i], 0f), new Vector2(246f, 258f));
+                _splashHeroImgs[captured] = hBtn.GetComponent<Image>();
+
+                var portSp = LoadSprite(sprites[i]) ?? LoadSprite("icon-512");
+                var port = MakeImage("Portrait", hBtn.transform, portSp, Palette.PureWhite, false);
+                port.preserveAspect = true;
+                port.raycastTarget = false;
+                SetRect(port.rectTransform, new Vector2(0.5f, 0.58f), new Vector2(0.5f, 0.58f), Vector2.zero, new Vector2(188f, 188f));
+
+                var lbl = MakeText("Label", hBtn.transform, labels[i], 20, Palette.UiPinkDeep, FontStyle.Bold);
+                lbl.raycastTarget = false;
+                SetRect(lbl.rectTransform, new Vector2(0.5f, 0.13f), new Vector2(0.5f, 0.13f), Vector2.zero, new Vector2(226f, 36f));
+            }
+            RefreshHeroSelectors();
 
             var playBtn = MakeButton("PlayBtn", card.transform, _btnPinkSprite, "Play", 28, Palette.PureWhite, () =>
             {
@@ -210,7 +237,20 @@ namespace Schloss
                 _hudPanel.SetActive(true);
                 _game?.StartGame();
             });
-            SetRect(playBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), Vector2.zero, new Vector2(180f, 76f));
+            SetRect(playBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.12f), new Vector2(0.5f, 0.12f), Vector2.zero, new Vector2(210f, 68f));
+        }
+
+        private void RefreshHeroSelectors()
+        {
+            HeroId cur = _game != null ? _game.SelectedHero : HeroId.Ansunet;
+            foreach (var kv in _splashHeroImgs)
+            {
+                if (kv.Value == null) continue;
+                kv.Value.sprite = kv.Key == cur ? _circlePinkSprite : _cardSprite;
+                kv.Value.color = kv.Key == cur ? Palette.PureWhite : new Color(0.95f, 0.92f, 0.96f, 1f);
+            }
+            foreach (var kv in _wardHeroImgs)
+                if (kv.Value != null) kv.Value.sprite = kv.Key == cur ? _circlePinkSprite : _pillSprite;
         }
 
         private void BuildHud(Transform root)
@@ -362,7 +402,22 @@ namespace Schloss
             SetRect(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(760f, 460f));
 
             var title = MakeText("Title", card.transform, "Wardrobe", 28, Palette.UiPinkDeep, FontStyle.Bold);
-            SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(300f, 48f));
+            SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(118f, -40f), new Vector2(180f, 48f));
+
+            HeroId[] wHeroes = { HeroId.Ansunet, HeroId.Mathilda };
+            string[] wNames = { "Ansunet", "Mathilda" };
+            _wardHeroImgs.Clear();
+            for (int i = 0; i < 2; i++)
+            {
+                var captured = wHeroes[i];
+                var wb = MakeButton("WardHero_" + captured, card.transform, _pillSprite, wNames[i], 18, Palette.UiPinkDeep, () =>
+                {
+                    _game?.SelectHero(captured);
+                    OpenWardrobe();
+                });
+                SetRect(wb.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-46f + i * 142f, -40f), new Vector2(130f, 42f));
+                _wardHeroImgs[captured] = wb.GetComponent<Image>();
+            }
 
             var close = MakeButton("CloseBtn", card.transform, _circlePinkSprite, "X", 22, Palette.UiPinkDeep, CloseModals);
             SetRect(close.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-42f, -42f), new Vector2(54f, 54f));
@@ -485,6 +540,8 @@ namespace Schloss
                 Destroy(_wardrobeGrid.GetChild(i).gameObject);
 
             var snap = _game.GetSnapshot();
+            string heroPrefix = snap.selectedHero == HeroId.Mathilda ? "mathilda_" : "ansunet_";
+            RefreshHeroSelectors();
             var unlocked = new HashSet<OutfitId>(snap.unlockedOutfits);
             foreach (var outfit in DioramaLevels.AllOutfits)
             {
@@ -496,7 +553,7 @@ namespace Schloss
                     CloseModals();
                 });
                 card.interactable = ok;
-                var sp = LoadSprite("ansunet_" + outfit);
+                var sp = LoadSprite(heroPrefix + outfit) ?? LoadSprite("ansunet_" + outfit);
                 var img = MakeImage("Portrait", card.transform, sp, ok ? Palette.PureWhite : Palette.UiOverlayShade, false);
                 img.preserveAspect = true;
                 Stretch(img.rectTransform, 14f);
@@ -530,22 +587,26 @@ namespace Schloss
             for (int i = _dollToysRow.childCount - 1; i >= 0; i--)
                 Destroy(_dollToysRow.GetChild(i).gameObject);
 
+            bool isMathilda = _game != null && _game.SelectedHero == HeroId.Mathilda;
+            string compSprite = isMathilda ? "owley_owl" : "hobbi_bunny";
+            string compVoice = isMathilda ? "owl" : "hobbi";
+            string heroDoll = isMathilda ? "mathilda_crown_gown" : "ansunet_crown_gown";
             string[] toys;
             string[] voices;
             if (room == DollhouseRoom.Salon)
             {
-                toys = new[] { "doll_crown", "ansunet_crown_gown", "rose_collectible", "hobbi_bunny" };
-                voices = new[] { "dress_twirl", "dress_found", "rose_1", "hobbi" };
+                toys = new[] { "doll_crown", heroDoll, "rose_collectible", compSprite };
+                voices = new[] { "dress_twirl", "dress_found", "rose_1", compVoice };
             }
             else if (room == DollhouseRoom.Tea)
             {
-                toys = new[] { "doll_cupcake", "doll_teapot", "doll_strawberry", "hobbi_bunny" };
-                voices = new[] { "eat_cupcake", "pour_tea", "eat_cupcake", "hobbi_2" };
+                toys = new[] { "doll_cupcake", "doll_teapot", "doll_strawberry", compSprite };
+                voices = new[] { "eat_cupcake", "pour_tea", "eat_cupcake", isMathilda ? "owl" : "hobbi_2" };
             }
             else
             {
-                toys = new[] { "doll_blanket", "hobbi_bunny_hop", "doll_frog", "doll_crown" };
-                voices = new[] { "tuck_bed", "hobbi", "frog_ribbit", "day_night" };
+                toys = new[] { "doll_blanket", isMathilda ? "owley_owl" : "hobbi_bunny_hop", "doll_frog", "doll_crown" };
+                voices = new[] { "tuck_bed", compVoice, "frog_ribbit", "day_night" };
             }
 
             for (int i = 0; i < toys.Length; i++)
@@ -553,7 +614,8 @@ namespace Schloss
                 string vk = voices[i];
                 var btn = MakeButton("Toy_" + toys[i], _dollToysRow, _circlePinkSprite, "", 14, Palette.UiInk, () =>
                 {
-                    _game?.Audio?.PlayChime("dress");
+                    if (vk == "owl") _game?.Audio?.PlayOwlHoot();
+                    else _game?.Audio?.PlayChime("dress");
                     _game?.Audio?.PlayVoice(vk, true);
                 });
                 var le = btn.gameObject.AddComponent<LayoutElement>();
@@ -579,7 +641,8 @@ namespace Schloss
 
         private void ShowDressBanner(OutfitId id)
         {
-            _dressBannerImg.sprite = LoadSprite("ansunet_" + id);
+            string prefix = (_game != null && _game.SelectedHero == HeroId.Mathilda) ? "mathilda_" : "ansunet_";
+            _dressBannerImg.sprite = LoadSprite(prefix + id) ?? LoadSprite("ansunet_" + id);
             _dressBanner.SetActive(true);
             _dressBannerTimer = 2.3f;
         }
@@ -615,6 +678,7 @@ namespace Schloss
             foreach (var kv in _langBtns)
                 kv.Value.GetComponent<Image>().sprite = kv.Key == snap.lang ? _circlePinkSprite : _pillSprite;
 
+            RefreshHeroSelectors();
             RefreshToyDock(snap.toys);
         }
 
@@ -735,6 +799,22 @@ namespace Schloss
                 _canvas.planeDistance = 1f;
             }
             if (_game != null) ApplySnapshot(_game.GetSnapshot());
+            Canvas.ForceUpdateCanvases();
+        }
+
+        /// <summary>Shows the Splash character-picker screen briefly for offline RenderTexture verification.</summary>
+        public void PreviewShowSplashForCapture(Camera cam)
+        {
+            EnsureBuilt();
+            if (_hudPanel != null) _hudPanel.SetActive(false);
+            if (_splashPanel != null) _splashPanel.SetActive(true);
+            if (_canvas != null && cam != null)
+            {
+                _canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                _canvas.worldCamera = cam;
+                _canvas.planeDistance = 1f;
+            }
+            RefreshHeroSelectors();
             Canvas.ForceUpdateCanvases();
         }
 

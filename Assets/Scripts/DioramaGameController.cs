@@ -42,6 +42,8 @@ namespace Schloss
 
         private DioramaId _currentId = DioramaId.RoseFountain;
         private DioramaData _data;
+        private HeroId _selectedHero = HeroId.Ansunet;
+        public HeroId SelectedHero => _selectedHero;
         private readonly HashSet<OutfitId> _unlockedOutfits = new HashSet<OutfitId> { OutfitId.starter };
         private OutfitId _equippedOutfit = OutfitId.starter;
         private readonly HashSet<string> _openedChests = new HashSet<string>();
@@ -130,8 +132,8 @@ namespace Schloss
 
         private GameObject _hobbiGroup;
         private Transform _hobbiVisual;
-        private Transform _hBody, _hEarL, _hEarR, _hTail;
-        private Quaternion _hEarLBase, _hEarRBase, _hTailBase;
+        private Transform _hBody, _hEarL, _hEarR, _hTail, _hWingL, _hWingR;
+        private Quaternion _hEarLBase, _hEarRBase, _hTailBase, _hWingLBase, _hWingRBase;
         private float _hx, _hz, _hElev = 1f, _hDirX, _hDirZ = 1f, _hopPhase, _hobbiHappyTimer;
 
         private int _bubbleStreak;
@@ -545,21 +547,52 @@ namespace Schloss
             if (_hobbiVisual != null) _hobbiVisual.localRotation = Quaternion.LookRotation(new Vector3(_hDirX, 0f, _hDirZ).normalized, Vector3.up);
         }
 
+        public void PreviewSetHero(HeroId hero)
+        {
+            _selectedHero = hero;
+            RebuildHeroVisuals();
+            UpdateCharacters(0f);
+        }
+
         private void BuildCharacters()
         {
             _playerGroup = new GameObject("Ansunet");
             _playerGroup.transform.SetParent(_islandRoot, false);
-            // No collider on Ansunet so world taps pass cleanly through to the tile/block/elevator beneath her.
+            // No collider on hero so world taps pass cleanly through to the tile/block/elevator beneath her.
             // Twirling is controlled via the dedicated bottom-right pink Spin HUD button.
             AddContactShadow(_playerGroup.transform, 0.96f);
 
-            var ansPrefab = LoadModelPrefab("ansunet_3d");
-            if (ansPrefab != null)
+            _hobbiGroup = new GameObject("Hobbi");
+            _hobbiGroup.transform.SetParent(_islandRoot, false);
+            var hCol = _hobbiGroup.AddComponent<SphereCollider>();
+            hCol.center = new Vector3(0f, 0.28f, 0f);
+            hCol.radius = 0.28f;
+            _hobbiGroup.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Hobbi };
+            AddContactShadow(_hobbiGroup.transform, 0.62f);
+
+            RebuildHeroVisuals();
+        }
+
+        private void RebuildHeroVisuals()
+        {
+            if (_playerGroup == null || _hobbiGroup == null) return;
+
+            if (_playerVisual != null) { SafeDestroy(_playerVisual.gameObject); _playerVisual = null; }
+            if (_hobbiVisual != null) { SafeDestroy(_hobbiVisual.gameObject); _hobbiVisual = null; }
+
+            bool isMathilda = _selectedHero == HeroId.Mathilda;
+            string heroModel = isMathilda ? "mathilda_3d" : "ansunet_3d";
+            string compModel = isMathilda ? "owley_3d" : "hobbi_3d";
+
+            _pTorso = _pHead = _pArmL = _pArmR = _pLegL = _pLegR = _pPantL = _pPantR = null;
+            _outfitGroups.Clear();
+            var heroPrefab = LoadModelPrefab(heroModel);
+            if (heroPrefab != null)
             {
-                var pivot = new GameObject("AnsunetPivot");
+                var pivot = new GameObject(isMathilda ? "MathildaPivot" : "AnsunetPivot");
                 pivot.transform.SetParent(_playerGroup.transform, false);
-                var inst = Instantiate(ansPrefab, pivot.transform, false);
-                inst.name = "Ansunet3DVisual";
+                var inst = Instantiate(heroPrefab, pivot.transform, false);
+                inst.name = isMathilda ? "Mathilda3DVisual" : "Ansunet3DVisual";
                 inst.transform.localScale = inst.transform.localScale * 0.95f;
                 NormalizeModelMaterials(inst);
                 _playerVisual = pivot.transform;
@@ -576,7 +609,6 @@ namespace Schloss
                 if (_pArmR != null) _pArmRBase = _pArmR.localRotation;
                 if (_pLegL != null) _pLegLBase = _pLegL.localRotation;
                 if (_pLegR != null) _pLegRBase = _pLegR.localRotation;
-                _outfitGroups.Clear();
                 foreach (OutfitId oid in DioramaLevels.AllOutfits)
                 {
                     var grp = FindChildDeep(inst.transform, "Outfit_" + oid);
@@ -585,32 +617,59 @@ namespace Schloss
                 ApplyAnsunetOutfit(_equippedOutfit);
             }
 
-            _hobbiGroup = new GameObject("Hobbi");
-            _hobbiGroup.transform.SetParent(_islandRoot, false);
-            var hCol = _hobbiGroup.AddComponent<SphereCollider>();
-            hCol.center = new Vector3(0f, 0.28f, 0f);
-            hCol.radius = 0.28f;
-            _hobbiGroup.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Hobbi };
-            AddContactShadow(_hobbiGroup.transform, 0.62f);
-
-            var hobPrefab = LoadModelPrefab("hobbi_3d");
-            if (hobPrefab != null)
+            _hBody = _hEarL = _hEarR = _hTail = _hWingL = _hWingR = null;
+            var compPrefab = LoadModelPrefab(compModel);
+            if (compPrefab != null)
             {
-                var pivot = new GameObject("HobbiPivot");
+                var pivot = new GameObject(isMathilda ? "OwleyPivot" : "HobbiPivot");
                 pivot.transform.SetParent(_hobbiGroup.transform, false);
-                var inst = Instantiate(hobPrefab, pivot.transform, false);
-                inst.name = "Hobbi3DVisual";
-                inst.transform.localScale = inst.transform.localScale * 0.88f;
+                var inst = Instantiate(compPrefab, pivot.transform, false);
+                inst.name = isMathilda ? "Owley3DVisual" : "Hobbi3DVisual";
+                inst.transform.localScale = inst.transform.localScale * (isMathilda ? 0.86f : 0.88f);
                 NormalizeModelMaterials(inst);
                 _hobbiVisual = pivot.transform;
-                _hBody = FindChildDeep(inst.transform, "Body");
-                _hEarL = FindChildDeep(inst.transform, "EarL");
-                _hEarR = FindChildDeep(inst.transform, "EarR");
-                _hTail = FindChildDeep(inst.transform, "Tail");
-                if (_hEarL != null) _hEarLBase = _hEarL.localRotation;
-                if (_hEarR != null) _hEarRBase = _hEarR.localRotation;
-                if (_hTail != null) _hTailBase = _hTail.localRotation;
+                _hBody  = FindChildDeep(inst.transform, "Body");
+                _hEarL  = FindChildDeep(inst.transform, "EarL");
+                _hEarR  = FindChildDeep(inst.transform, "EarR");
+                _hTail  = FindChildDeep(inst.transform, "Tail");
+                _hWingL = FindChildDeep(inst.transform, "WingL");
+                _hWingR = FindChildDeep(inst.transform, "WingR");
+                if (_hEarL != null)  _hEarLBase  = _hEarL.localRotation;
+                if (_hEarR != null)  _hEarRBase  = _hEarR.localRotation;
+                if (_hTail != null)  _hTailBase  = _hTail.localRotation;
+                if (_hWingL != null) _hWingLBase = _hWingL.localRotation;
+                if (_hWingR != null) _hWingRBase = _hWingR.localRotation;
             }
+        }
+
+        public void SelectHero(HeroId hero, bool playFeedback = true)
+        {
+            if (_selectedHero == hero && _playerVisual != null)
+            {
+                EmitHud();
+                return;
+            }
+            _selectedHero = hero;
+            RebuildHeroVisuals();
+            UpdateCharacters(0f);
+            if (playFeedback && Started)
+            {
+                _hobbiHappyTimer = 1.3f;
+                var wp = GridToWorld(_px, _pz, _pElev);
+                SpawnBurst(wp + Vector3.up * 0.9f, 16, hero == HeroId.Mathilda ? Palette.ParticleOwley : Palette.ParticleHearts);
+                if (hero == HeroId.Mathilda)
+                {
+                    _audio?.PlayOwlHoot();
+                    _audio?.PlayVoice("owl", true);
+                }
+                else
+                {
+                    _audio?.PlayChime("hop");
+                    _audio?.PlayVoice("hobbi", true);
+                }
+            }
+            SaveState();
+            EmitHud();
         }
 
         private void AddContactShadow(Transform parent, float size)
@@ -831,6 +890,7 @@ namespace Schloss
                     totalRoses = _collectedRoses.Count,
                     unlockedOutfits = new List<OutfitId>(_unlockedOutfits),
                     equippedOutfit = _equippedOutfit,
+                    selectedHero = _selectedHero,
                     timeOfDay = _timeOfDay,
                     muted = _audio != null && _audio.Muted,
                     lang = _audio != null ? _audio.Language : VoiceLang.de,
@@ -895,6 +955,7 @@ namespace Schloss
                 totalRoses = _collectedRoses.Count,
                 unlockedOutfits = new List<OutfitId>(_unlockedOutfits),
                 equippedOutfit = _equippedOutfit,
+                selectedHero = _selectedHero,
                 timeOfDay = _timeOfDay,
                 muted = _audio != null && _audio.Muted,
                 lang = _audio != null ? _audio.Language : VoiceLang.de,
@@ -1810,10 +1871,19 @@ namespace Schloss
                     case HitKind.Ansunet:
                         continue;
                     case HitKind.Hobbi:
-                        _hobbiHappyTimer = 1.3f;
-                        SpawnBurst(GridToWorld(_hx, _hz, _hElev) + Vector3.up * 0.5f, 12, Palette.ParticleHearts);
-                        _audio.PlayChime("hop");
-                        _audio.PlayRandomVoice(new[] { "hobbi", "hobbi_2" }, true);
+                        _hobbiHappyTimer = 1.35f;
+                        if (_selectedHero == HeroId.Mathilda)
+                        {
+                            SpawnBurst(GridToWorld(_hx, _hz, _hElev) + Vector3.up * 0.7f, 14, Palette.ParticleOwley);
+                            _audio.PlayOwlHoot();
+                            _audio.PlayVoice("owl", true);
+                        }
+                        else
+                        {
+                            SpawnBurst(GridToWorld(_hx, _hz, _hElev) + Vector3.up * 0.5f, 12, Palette.ParticleHearts);
+                            _audio.PlayChime("hop");
+                            _audio.PlayRandomVoice(new[] { "hobbi", "hobbi_2" }, true);
+                        }
                         return;
                     case HitKind.SlideBlock:
                         if (_slides.TryGetValue(info.id, out var srt))
@@ -2511,7 +2581,18 @@ namespace Schloss
             else _hopPhase = 0f;
             if (_hobbiHappyTimer > 0f) _hobbiHappyTimer -= dt;
 
-            float hopY = _hobbiHappyTimer > 0f ? Mathf.Abs(Mathf.Sin(_hobbiHappyTimer * 12f)) * 0.34f : Mathf.Abs(Mathf.Sin(_hopPhase)) * 0.16f;
+            bool isOwley = _selectedHero == HeroId.Mathilda;
+            float hopY;
+            if (isOwley)
+            {
+                float hoverBase = 0.28f + Mathf.Sin(Time.time * 3.2f) * 0.08f;
+                float excited = _hobbiHappyTimer > 0f ? Mathf.Abs(Mathf.Sin(_hobbiHappyTimer * 10f)) * 0.24f : 0f;
+                hopY = hoverBase + excited;
+            }
+            else
+            {
+                hopY = _hobbiHappyTimer > 0f ? Mathf.Abs(Mathf.Sin(_hobbiHappyTimer * 12f)) * 0.34f : Mathf.Abs(Mathf.Sin(_hopPhase)) * 0.16f;
+            }
             _hobbiGroup.transform.localPosition = GridToWorld(_hx, _hz, _hElev);
             if (_hobbiVisual != null)
             {
@@ -2522,10 +2603,22 @@ namespace Schloss
                     Quaternion hDes = Quaternion.LookRotation(hFwd.normalized, Vector3.up);
                     _hobbiVisual.localRotation = Quaternion.Slerp(_hobbiVisual.localRotation, hDes, Mathf.Clamp01(dt * 10f));
                 }
-                float earFlop = hopY * 45f;
-                if (_hEarL != null) _hEarL.localRotation = _hEarLBase * Quaternion.Euler(-7f + earFlop, 0f, -10f);
-                if (_hEarR != null) _hEarR.localRotation = _hEarRBase * Quaternion.Euler(-7f + earFlop, 0f, 10f);
-                if (_hTail != null) _hTail.localRotation = _hTailBase * Quaternion.Euler(0f, Mathf.Sin(Time.time * 8f) * 14f, 0f);
+                if (isOwley)
+                {
+                    float flapFreq = (_hobbiHappyTimer > 0f || hd > 0.2f) ? 16f : 7.5f;
+                    float flapAmp = (_hobbiHappyTimer > 0f || hd > 0.2f) ? 34f : 14f;
+                    float flap = Mathf.Sin(Time.time * flapFreq) * flapAmp;
+                    if (_hWingL != null) _hWingL.localRotation = _hWingLBase * Quaternion.Euler(0f, flap, 0f);
+                    if (_hWingR != null) _hWingR.localRotation = _hWingRBase * Quaternion.Euler(0f, -flap, 0f);
+                    if (_hTail != null) _hTail.localRotation = _hTailBase * Quaternion.Euler(Mathf.Sin(Time.time * 6f) * 10f, 0f, 0f);
+                }
+                else
+                {
+                    float earFlop = hopY * 45f;
+                    if (_hEarL != null) _hEarL.localRotation = _hEarLBase * Quaternion.Euler(-7f + earFlop, 0f, -10f);
+                    if (_hEarR != null) _hEarR.localRotation = _hEarRBase * Quaternion.Euler(-7f + earFlop, 0f, 10f);
+                    if (_hTail != null) _hTail.localRotation = _hTailBase * Quaternion.Euler(0f, Mathf.Sin(Time.time * 8f) * 14f, 0f);
+                }
             }
         }
 
@@ -2562,6 +2655,7 @@ namespace Schloss
             public int currentDiorama;
             public List<int> unlockedOutfits = new List<int>();
             public int equippedOutfit;
+            public int selectedHero;
             public List<string> openedChests = new List<string>();
             public List<string> collectedRoses = new List<string>();
             public List<string> pluckedPatches = new List<string>();
@@ -2578,6 +2672,7 @@ namespace Schloss
             {
                 currentDiorama = (int)_currentId,
                 equippedOutfit = (int)_equippedOutfit,
+                selectedHero = (int)_selectedHero,
                 openedChests = new List<string>(_openedChests),
                 collectedRoses = new List<string>(_collectedRoses),
                 pluckedPatches = new List<string>(_pluckedPatches),
@@ -2607,6 +2702,7 @@ namespace Schloss
                 else
                     _unlockedOutfits.Add(OutfitId.starter);
                 _equippedOutfit = (OutfitId)s.equippedOutfit;
+                _selectedHero = (HeroId)Mathf.Clamp(s.selectedHero, 0, 1);
                 if (s.openedChests != null) foreach (var c in s.openedChests) _openedChests.Add(c);
                 if (s.collectedRoses != null) foreach (var r in s.collectedRoses) _collectedRoses.Add(r);
                 if (s.pluckedPatches != null) foreach (var p in s.pluckedPatches) _pluckedPatches.Add(p);

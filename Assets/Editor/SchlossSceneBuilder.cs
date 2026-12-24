@@ -369,6 +369,84 @@ namespace Schloss.Editor
             cam.transform.LookAt(new Vector3(0f, targetY, 0f));
         }
 
+        public static void RenderCharacterPortraits()
+        {
+            ConfigureModels();
+            AssetDatabase.Refresh();
+
+            const string scenePath = "Assets/Scenes/Main.unity";
+            EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+            var ctrl = UnityEngine.Object.FindAnyObjectByType<DioramaGameController>();
+            if (ctrl == null) throw new Exception("RenderCharacterPortraits FAIL: DioramaGameController not found");
+            ctrl.EnsureInitialized();
+
+            var cam = Camera.main;
+            if (cam == null) throw new Exception("RenderCharacterPortraits FAIL: Main Camera missing");
+
+            string outDir = "Assets/Resources/Sprites";
+            if (!Directory.Exists(outDir)) Directory.CreateDirectory(outDir);
+
+            // Soft pastel studio backdrop color during portrait render
+            Color prevBg = cam.backgroundColor;
+            var prevClear = cam.clearFlags;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Palette.UiPinkSoft;
+
+            try
+            {
+                // 1. Hero card portrait: Ansunet + Hobbi
+                ctrl.PreviewSetHero(HeroId.Ansunet);
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 aPos = ctrl.GetAnsunetWorldPosition();
+                Vector3 hPos = ctrl.GetHobbiWorldPosition();
+                Vector3 midA = (aPos + hPos) * 0.5f + Vector3.up * 0.72f;
+                cam.transform.position = midA + new Vector3(0.45f, 0.28f, 2.55f);
+                cam.transform.LookAt(midA);
+                RenderToPng(cam, 512, 512, Path.Combine(outDir, "hero_card_ansunet.png"));
+
+                // 2. Hero card portrait: Mathilda + Owley
+                ctrl.PreviewSetHero(HeroId.Mathilda);
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 mPos = ctrl.GetAnsunetWorldPosition();
+                Vector3 oPos = ctrl.GetHobbiWorldPosition();
+                Vector3 midM = (mPos + oPos) * 0.5f + Vector3.up * 0.76f;
+                cam.transform.position = midM + new Vector3(0.45f, 0.28f, 2.55f);
+                cam.transform.LookAt(midM);
+                RenderToPng(cam, 512, 512, Path.Combine(outDir, "hero_card_mathilda.png"));
+
+                // 3. Standalone Owley portrait for Castle Dollhouse tray
+                Vector3 owFocus = oPos + Vector3.up * 0.62f;
+                cam.transform.position = owFocus + new Vector3(0.28f, 0.20f, 1.55f);
+                cam.transform.LookAt(owFocus);
+                RenderToPng(cam, 512, 512, Path.Combine(outDir, "owley_owl.png"));
+
+                // 4. Mathilda wardrobe portraits for all 6 outfits
+                foreach (OutfitId oid in DioramaLevels.AllOutfits)
+                {
+                    ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, oid);
+                    ctrl.PreviewFaceCharactersFront();
+                    Vector3 mp = ctrl.GetAnsunetWorldPosition() + Vector3.up * 0.76f;
+                    cam.transform.position = mp + new Vector3(0.32f, 0.22f, 2.35f);
+                    cam.transform.LookAt(mp);
+                    RenderToPng(cam, 512, 512, Path.Combine(outDir, $"mathilda_{oid}.png"));
+                }
+
+                Debug.Log("[SchlossSceneBuilder] RenderCharacterPortraits PASS: 9 portrait PNGs rendered to Assets/Resources/Sprites/.");
+            }
+            finally
+            {
+                cam.backgroundColor = prevBg;
+                cam.clearFlags = prevClear;
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+
+            AssetDatabase.Refresh();
+            ConfigureTextures();
+            AssetDatabase.Refresh();
+        }
+
         public static void VerifySceneRender()
         {
             const string scenePath = "Assets/Scenes/Main.unity";
@@ -401,7 +479,8 @@ namespace Schloss.Editor
                 if (ansunetGo.GetComponent<Collider>() != null)
                     throw new Exception("VerifySceneRender FAIL: Ansunet still has a Collider blocking taps!");
 
-                // 1. Island 1 - Rose Fountain (starter outfit) + ToyDock check
+                // 1. Island 1 - Rose Fountain (Ansunet starter outfit) + ToyDock check
+                ctrl.PreviewSetHero(HeroId.Ansunet);
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
                 ctrl.PreviewFaceCharactersFront();
                 var snap1 = ctrl.GetSnapshot();
@@ -430,6 +509,25 @@ namespace Schloss.Editor
                 ctrl.PreviewFaceCharactersFront();
                 RenderToPng(cam, w, h, "Builds/verify_closeup_crown_gown.png");
 
+                // 2c. Tight close-up of 3D Mathilda (starter) & 3D Owley (2-color yellow+red leopard owl)
+                ctrl.PreviewSetHero(HeroId.Mathilda);
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 mPos = ctrl.GetAnsunetWorldPosition();
+                Vector3 oPos = ctrl.GetHobbiWorldPosition();
+                Vector3 midM = (mPos + oPos) * 0.5f + Vector3.up * 0.72f;
+                cam.transform.position = midM + new Vector3(0.55f, 0.34f, 2.75f);
+                cam.transform.LookAt(midM);
+                RenderToPng(cam, w, h, "Builds/verify_closeup_mathilda_owley.png");
+
+                // 2d. Tight close-up of 3D Mathilda in pleated Crown Gown & 3D Owley
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
+                ctrl.PreviewFaceCharactersFront();
+                RenderToPng(cam, w, h, "Builds/verify_closeup_mathilda_crown.png");
+
+                // Switch back to Ansunet cleanly
+                ctrl.PreviewSetHero(HeroId.Ansunet);
+
                 // 3. Island 2 - Rainbow Elevator
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RainbowElevator, OutfitId.unicorn_gown);
                 ctrl.PreviewFaceCharactersFront();
@@ -448,7 +546,7 @@ namespace Schloss.Editor
                 FrameOrbit(cam, Mathf.PI * 0.20f, 0.88f, 20.5f, 2.45f);
                 RenderToPng(cam, w, h, "Builds/verify_island3_castle_tower.png");
 
-                // 5. HUD + ToyDock captures (Island III worst-case 4 buttons + Door, and Island I 3 buttons)
+                // 5. HUD + ToyDock captures + Splash character picker capture
                 hud.PreviewShowHudForCapture(cam);
                 RenderToPng(cam, w, h, "Builds/verify_hud_island3_toydock.png");
 
@@ -458,7 +556,10 @@ namespace Schloss.Editor
                 hud.PreviewShowHudForCapture(cam);
                 RenderToPng(cam, w, h, "Builds/verify_hud_island1_toydock.png");
 
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), PNGs written to Builds/.");
+                hud.PreviewShowSplashForCapture(cam);
+                RenderToPng(cam, w, h, "Builds/verify_hud_splash_picker.png");
+
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), PNGs written to Builds/.");
             }
             finally
             {

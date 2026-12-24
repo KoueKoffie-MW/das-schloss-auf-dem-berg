@@ -19,6 +19,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 MODELS_DIR = os.path.join(PROJECT_ROOT, "Assets", "Resources", "Models")
 TEX_DIR = os.path.join(MODELS_DIR, "Textures")
 RAW_ZEBRA_PATH = os.path.join(os.path.dirname(__file__), "raw_zebra_skin.jpg")
+RAW_LEOPARD_PATH = os.path.join(os.path.dirname(__file__), "raw_leopard_skin.jpg")
 
 
 def ensure_dirs():
@@ -134,6 +135,82 @@ def _draw_ansunet_text(img, x0, y_base, scale, color):
             pts = [(cx + px * scale, y_base + py * scale) for px, py in poly]
             _draw_polyline(img, pts, th, color)
         cx += advances[ch] * scale
+
+
+def _draw_mathilda_text(img, x0, y_base, scale, color):
+    """Draws crisp rounded hand-lettered 'Mathilda' (row 0 = bottom, row H-1 = top)."""
+    strokes = {
+        "M": [[(0.0, 0.0), (0.04, 0.96), (0.48, 0.34), (0.92, 0.96), (0.96, 0.0)]],
+        "a": [[(0.56, 0.56), (0.34, 0.64), (0.10, 0.50), (0.08, 0.16), (0.32, 0.0), (0.56, 0.14)], [(0.58, 0.62), (0.58, 0.0)]],
+        "t": [[(0.28, 0.92), (0.28, 0.10), (0.44, 0.0), (0.56, 0.06)], [(0.06, 0.60), (0.54, 0.60)]],
+        "h": [[(0.08, 0.94), (0.08, 0.0)], [(0.08, 0.44), (0.26, 0.62), (0.50, 0.62), (0.62, 0.42), (0.62, 0.0)]],
+        "i": [[(0.20, 0.62), (0.20, 0.0)], [(0.20, 0.86), (0.20, 0.88)]],
+        "l": [[(0.20, 0.94), (0.20, 0.08), (0.32, 0.0)]],
+        "d": [[(0.56, 0.56), (0.34, 0.64), (0.10, 0.50), (0.08, 0.16), (0.32, 0.0), (0.56, 0.14)], [(0.58, 0.94), (0.58, 0.0)]],
+    }
+    advances = {"M": 1.12, "a": 0.72, "t": 0.62, "h": 0.76, "i": 0.40, "l": 0.40, "d": 0.74}
+    cx = x0
+    th = max(3.0, scale * 0.106)
+    for ch in "Mathilda":
+        for poly in strokes[ch]:
+            pts = [(cx + px * scale, y_base + py * scale) for px, py in poly]
+            _draw_polyline(img, pts, th, color)
+        cx += advances[ch] * scale
+
+
+def build_recolored_owley_leopard_texture(raw_leopard_path=RAW_LEOPARD_PATH, out_size=1024):
+    """
+    Loads a real photographic leopard-fur texture and recolors it into STRICTLY 2 colors
+    (no white or brown!): bright sunshine yellow (#FFD83D) coat + vivid crimson red (#E62E3D)
+    leopard rosettes & spots, preserving organic spot edges and subtle feather grain.
+    """
+    yellow_rgb = hex_rgb_u8("#FFD83D")[None, None, :]
+    red_rgb = hex_rgb_u8("#E62E3D")[None, None, :]
+
+    if not os.path.exists(raw_leopard_path):
+        print(f"[common_3d] WARNING: {raw_leopard_path} not found — using 2-color rosette fallback.")
+        S = out_size
+        out = np.ones((S, S, 4), dtype=np.float32)
+        out[:, :, :3] = yellow_rgb
+        rng = np.random.default_rng(19)
+        for _ in range(95):
+            cx = rng.uniform(0, S)
+            cy = rng.uniform(0, S)
+            rr = rng.uniform(22, 38)
+            _draw_arc(out, cx, cy, rr, rr * rng.uniform(0.8, 1.1), 10.0, hex_rgb_u8("#E62E3D"), 0.0, math.pi * 1.65)
+            _draw_circle(out, cx + rng.uniform(-6, 6), cy + rng.uniform(-6, 6), 7.0, 7.0, hex_rgb_u8("#E62E3D"))
+        return _save_rgba_png("tex_owley_leopard.png", out)
+
+    img = bpy.data.images.load(raw_leopard_path, check_existing=False)
+    iw, ih = img.size[0], img.size[1]
+    buf = np.empty(iw * ih * 4, dtype=np.float32)
+    img.pixels.foreach_get(buf)
+    bpy.data.images.remove(img)
+    src = buf.reshape((ih, iw, 4))
+
+    side = min(iw, ih)
+    sy = (ih - side) // 2
+    sx = (iw - side) // 2
+    crop = src[sy:sy + side, sx:sx + side, :3]
+    idx = np.linspace(0, side - 1, out_size).astype(np.int32)
+    rgb_src = crop[np.ix_(idx, idx)]
+
+    # Isolate organic dark leopard rosettes/spots from light fur
+    lum = 0.299 * rgb_src[:, :, 0] + 0.587 * rgb_src[:, :, 1] + 0.114 * rgb_src[:, :, 2]
+    lo, hi = np.percentile(lum, [4, 96])
+    lum_n = np.clip((lum - lo) / max(1e-4, hi - lo), 0.0, 1.0)
+
+    # Smooth anti-aliased 2-color blend: 0.0 = yellow coat, 1.0 = red rosette/spot
+    spot_alpha = np.clip((0.46 - lum_n) / 0.16, 0.0, 1.0)[:, :, None]
+    feather_grain = np.clip(0.92 + 0.14 * lum_n, 0.92, 1.06)[:, :, None]
+
+    out_rgb = (yellow_rgb * (1.0 - spot_alpha) + red_rgb * spot_alpha) * feather_grain
+    out_rgba = np.ones((out_size, out_size, 4), dtype=np.float32)
+    out_rgba[:, :, :3] = np.clip(out_rgb, 0.0, 1.0)
+
+    saved = _save_rgba_png("tex_owley_leopard.png", out_rgba)
+    print(f"[common_3d] Recolored real leopard texture (2-color yellow+red, no white/brown) -> {saved}")
+    return saved
 
 
 def build_recolored_hobbi_zebra_texture(raw_zebra_path=RAW_ZEBRA_PATH, out_size=1024):
@@ -333,6 +410,82 @@ def generate_all_textures():
         sr = rng.uniform(10, 22)
         _draw_star(img, sx, sy, sr, sr * 0.42, hex_rgb_u8("#FFE27A"))
     _save_rgba_png("tex_starlight_dress.png", img)
+
+    # 10. tex_mathilda_face.png (1024x1024) - golden-blonde friend with warm hazel/brown eyes
+    img = np.ones((S, S, 4), dtype=np.float32)
+    skin_m = hex_rgb_u8("#FCE0D0")
+    img[:, :, :3] = skin_m
+    yy_s = np.linspace(0.0, 1.0, S, dtype=np.float32)[:, None, None]
+    img[:, :, :3] *= (0.97 + 0.045 * yy_s)
+    # Soft rosy cheeks
+    _draw_circle(img, 300, 418, 106, 70, hex_rgb_u8("#FFA6B8"), soft=0.95, opacity=0.60)
+    _draw_circle(img, 724, 418, 106, 70, hex_rgb_u8("#FFA6B8"), soft=0.95, opacity=0.60)
+    _draw_circle(img, 310, 424, 50, 32, hex_rgb_u8("#FF8CA8"), soft=0.95, opacity=0.40)
+    _draw_circle(img, 714, 424, 50, 32, hex_rgb_u8("#FF8CA8"), soft=0.95, opacity=0.40)
+    # Cute blush nose highlight
+    _draw_circle(img, 512, 448, 30, 19, hex_rgb_u8("#E89F8A"), soft=0.85, opacity=0.52)
+    _draw_circle(img, 512, 456, 11, 7, hex_rgb_u8("#FFF0E8"), soft=0.8, opacity=0.42)
+    # Expressive warm hazel/brown layered eyes
+    for ex in (362, 662):
+        _draw_circle(img, ex, 552, 86, 94, hex_rgb_u8("#FBFBFF"))
+        _draw_arc(img, ex, 560, 84, 88, 10, hex_rgb_u8("#DDD2D0"), math.pi * 0.14, math.pi * 0.86, opacity=0.52)
+        _draw_circle(img, ex, 544, 68, 76, hex_rgb_u8("#3D2614"))  # deep limbal ring
+        _draw_circle(img, ex, 542, 60, 68, hex_rgb_u8("#7D4E24"))  # warm hazel-brown
+        _draw_circle(img, ex, 534, 46, 50, hex_rgb_u8("#BA863B"))  # golden-amber hazel glow
+        _draw_circle(img, ex, 546, 35, 40, hex_rgb_u8("#18120E"))  # pupil
+        _draw_circle(img, ex - 22, 578, 19, 19, hex_rgb_u8("#FFFFFF"))
+        _draw_circle(img, ex + 20, 516, 10, 10, hex_rgb_u8("#FFFFFF"))
+        _draw_circle(img, ex - 10, 522, 6, 6, hex_rgb_u8("#FFF2D8"), opacity=0.8)
+        _draw_arc(img, ex, 562, 82, 84, 10.5, hex_rgb_u8("#4D3520"), math.pi * 0.11, math.pi * 0.89)
+        _draw_arc(img, ex, 594, 72, 60, 4.0, hex_rgb_u8("#C99A7E"), math.pi * 0.22, math.pi * 0.78, opacity=0.60)
+        # Feathered golden-brown eyebrows
+        _draw_arc(img, ex, 650, 74, 30, 10.0, hex_rgb_u8("#8A653A"), math.pi * 0.16, math.pi * 0.84)
+    # Sweet playful grin (warm gentle smile inspired by Mathilda's photo)
+    _draw_arc(img, 512, 396, 88, 52, 10.5, hex_rgb_u8("#C85C6C"), math.pi * 1.14, math.pi * 1.90)
+    _draw_circle(img, 512, 336, 34, 10, hex_rgb_u8("#EE9BA8"), soft=0.9, opacity=0.42)
+    _save_rgba_png("tex_mathilda_face.png", img)
+
+    # 11. tex_mathilda_hair.png (512x512) - silky golden blonde strands + champagne sheen
+    yy, xx = np.mgrid[0:H, 0:H]
+    strand_a = np.sin(xx / H * math.pi * 40.0 + np.sin(yy / H * math.pi * 3.0) * 1.2) * 0.5 + 0.5
+    strand_b = np.sin(xx / H * math.pi * 92.0 + np.sin(yy / H * math.pi * 2.0) * 1.6) * 0.5 + 0.5
+    sheen = np.exp(-((yy / H - 0.58) ** 2) / 0.025) * 0.30
+    b_gold = hex_rgb_u8("#E8C16F")[None, None, :]
+    d_honey = hex_rgb_u8("#C49645")[None, None, :]
+    l_champ = hex_rgb_u8("#FFF0B8")[None, None, :]
+    hair_m = np.ones((H, H, 4), dtype=np.float32)
+    mix_m = (0.55 * strand_a + 0.45 * strand_b)[:, :, None]
+    rgb_m = d_honey * (1.0 - mix_m) + b_gold * mix_m
+    rgb_m = rgb_m * (1.0 - sheen[:, :, None]) + l_champ * sheen[:, :, None]
+    hair_m[:, :, :3] = rgb_m
+    _save_rgba_png("tex_mathilda_hair.png", hair_m)
+
+    # 12. tex_mathilda_shirt.png (1024x1024) + solid lilac matching base
+    img = np.ones((S, S, 4), dtype=np.float32)
+    img[:, :, :3] = hex_rgb_u8("#A879E8")
+    solid_lilac = np.ones((128, 128, 4), dtype=np.float32)
+    solid_lilac[:, :, :3] = hex_rgb_u8("#A879E8")
+    _save_rgba_png("tex_mathilda_shirt_solid.png", solid_lilac)
+    _draw_mathilda_text(img, 146, 442, 134, hex_rgb_u8("#FFFFFF"))
+    _draw_polyline(img, [(154, 408), (870, 412)], 11.0, hex_rgb_u8("#EFE4FF"))
+    _draw_star(img, 760, 682, 56, 24, hex_rgb_u8("#FFE066"))
+    _draw_star(img, 760, 682, 34, 14, hex_rgb_u8("#FFF7D1"))
+    _draw_star(img, 240, 696, 26, 11, hex_rgb_u8("#FFE899"))
+    _save_rgba_png("tex_mathilda_shirt.png", img)
+
+    # 13. tex_mathilda_pants.png (512x512) - classic medium denim-blue twill weave
+    yy, xx = np.mgrid[0:H, 0:H]
+    twill = (np.sin((xx + yy) / H * math.pi * 68.0) * 0.5 + 0.5) * 0.14
+    warp = (np.sin(xx / H * math.pi * 120.0) * 0.5 + 0.5) * 0.06
+    denim_a = hex_rgb_u8("#4B76B8")[None, None, :]
+    denim_b = hex_rgb_u8("#3B619E")[None, None, :]
+    d_mix = np.clip(twill + warp, 0.0, 1.0)[:, :, None]
+    denim = np.ones((H, H, 4), dtype=np.float32)
+    denim[:, :, :3] = denim_b * (1.0 - d_mix * 2.5).clip(0.0, 1.0) + denim_a * (d_mix * 2.5).clip(0.0, 1.0)
+    _save_rgba_png("tex_mathilda_pants.png", denim)
+
+    # 14. tex_owley_leopard.png (1024x1024) - strictly 2-color yellow + red real leopard spots!
+    build_recolored_owley_leopard_texture(RAW_LEOPARD_PATH, out_size=1024)
 
 
 # --- Material Helper (Blender 5.3 Safe!) ---

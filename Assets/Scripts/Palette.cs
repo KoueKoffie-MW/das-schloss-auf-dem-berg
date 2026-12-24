@@ -115,6 +115,7 @@ namespace Schloss
 
         public static readonly Color[] ParticleRose   = { Hex("#FF4DA6"), Hex("#FF9EC9"), Hex("#FFD166") };
         public static readonly Color[] ParticleHearts = { Hex("#FF5CA8"), Hex("#70C8FF"), Hex("#FFD166") };
+        public static readonly Color[] ParticleOwley  = { Hex("#FFD83D"), Hex("#E62E3D"), Hex("#FFF6C8") };
         public static readonly Color[] ParticlePetals = { Hex("#FF9EC9"), Hex("#FFD166"), Hex("#FFF0F6") };
         public static readonly Color[] ParticleWater  = { Hex("#87E0FF"), Hex("#FFFFFF"), Hex("#68D0FA") };
 

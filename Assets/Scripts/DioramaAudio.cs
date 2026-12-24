@@ -158,6 +158,12 @@ namespace Schloss
             PlaySequence(new[] { 196f, 246f }, 0.08f, 0.16f, 0.25f);
         }
 
+        public void PlayOwlHoot()
+        {
+            if (Muted) return;
+            PlaySequence(new[] { 440f, 392f }, 0.14f, 0.28f, 0.24f);
+        }
+
         private void PlaySequence(float[] freqs, float stepSec, float noteDur, float volume)
         {
             if (_sfxSource == null) return;
