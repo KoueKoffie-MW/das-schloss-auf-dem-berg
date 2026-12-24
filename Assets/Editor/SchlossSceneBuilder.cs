@@ -183,6 +183,20 @@ namespace Schloss.Editor
 
         public static void BuildAndroidApk()
         {
+            // Ensure Unity uses its own bundled OpenJDK, SDK (with CMake 3.22.1), and NDK
+            string androidPlayerRoot = Path.Combine(
+                EditorApplication.applicationContentsPath,
+                "PlaybackEngines",
+                "AndroidPlayer"
+            );
+            EditorPrefs.SetBool("JdkUseEmbedded", true);
+            EditorPrefs.SetBool("SdkUseEmbedded", true);
+            EditorPrefs.SetBool("NdkUseEmbedded", true);
+            EditorPrefs.SetString("JdkPath", Path.Combine(androidPlayerRoot, "OpenJDK"));
+            EditorPrefs.SetString("AndroidSdkRoot", Path.Combine(androidPlayerRoot, "SDK"));
+            EditorPrefs.SetString("AndroidNdkRootR27c", Path.Combine(androidPlayerRoot, "NDK"));
+            EditorPrefs.SetString("AndroidNdkRoot", Path.Combine(androidPlayerRoot, "NDK"));
+
             const string scenePath = "Assets/Scenes/Main.unity";
             if (!File.Exists(scenePath))
             {
