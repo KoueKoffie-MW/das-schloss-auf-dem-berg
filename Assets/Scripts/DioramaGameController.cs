@@ -192,6 +192,7 @@ namespace Schloss
             }
 
             LoadState();
+            _audio?.SetHero(_selectedHero);
             InitSharedAssets();
             InitRoots();
             BuildAmbientClouds();
@@ -650,6 +651,7 @@ namespace Schloss
                 return;
             }
             _selectedHero = hero;
+            _audio?.SetHero(hero);
             RebuildHeroVisuals();
             UpdateCharacters(0f);
             if (playFeedback && Started)
@@ -660,7 +662,7 @@ namespace Schloss
                 if (hero == HeroId.Mathilda)
                 {
                     _audio?.PlayOwlHoot();
-                    _audio?.PlayVoice("owl", true);
+                    _audio?.PlayVoice("owley", true);
                 }
                 else
                 {
@@ -870,6 +872,7 @@ namespace Schloss
             _completedDioramas.Clear();
             _freeRoam = false;
             _currentId = DioramaId.RoseFountain;
+            _audio?.SetHero(_selectedHero);
             BuildDiorama(_currentId);
             _audio.SetMusicForDiorama(_currentId);
             SaveState();
@@ -1876,7 +1879,7 @@ namespace Schloss
                         {
                             SpawnBurst(GridToWorld(_hx, _hz, _hElev) + Vector3.up * 0.7f, 14, Palette.ParticleOwley);
                             _audio.PlayOwlHoot();
-                            _audio.PlayVoice("owl", true);
+                            _audio.PlayRandomVoice(new[] { "owley", "owley_2" }, true);
                         }
                         else
                         {

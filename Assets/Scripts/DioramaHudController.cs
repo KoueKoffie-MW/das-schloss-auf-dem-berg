@@ -213,7 +213,16 @@ namespace Schloss
                 var hBtn = MakeButton("HeroCard_" + captured, card.transform, _cardSprite, "", 16, Palette.UiInk, () =>
                 {
                     _game?.SelectHero(captured, false);
-                    _game?.Audio?.PlayChime("tap");
+                    if (captured == HeroId.Mathilda)
+                    {
+                        _game?.Audio?.PlayOwlHoot();
+                        _game?.Audio?.PlayVoice("owley", true);
+                    }
+                    else
+                    {
+                        _game?.Audio?.PlayChime("hop");
+                        _game?.Audio?.PlayVoice("hobbi", true);
+                    }
                     RefreshHeroSelectors();
                 });
                 SetRect(hBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.52f), new Vector2(0.5f, 0.52f), new Vector2(xs[i], 0f), new Vector2(246f, 258f));
@@ -589,7 +598,7 @@ namespace Schloss
 
             bool isMathilda = _game != null && _game.SelectedHero == HeroId.Mathilda;
             string compSprite = isMathilda ? "owley_owl" : "hobbi_bunny";
-            string compVoice = isMathilda ? "owl" : "hobbi";
+            string compVoice = isMathilda ? "owley" : "hobbi";
             string heroDoll = isMathilda ? "mathilda_crown_gown" : "ansunet_crown_gown";
             string[] toys;
             string[] voices;
@@ -601,7 +610,7 @@ namespace Schloss
             else if (room == DollhouseRoom.Tea)
             {
                 toys = new[] { "doll_cupcake", "doll_teapot", "doll_strawberry", compSprite };
-                voices = new[] { "eat_cupcake", "pour_tea", "eat_cupcake", isMathilda ? "owl" : "hobbi_2" };
+                voices = new[] { "eat_cupcake", "pour_tea", "eat_cupcake", isMathilda ? "owley_2" : "hobbi_2" };
             }
             else
             {
@@ -614,7 +623,7 @@ namespace Schloss
                 string vk = voices[i];
                 var btn = MakeButton("Toy_" + toys[i], _dollToysRow, _circlePinkSprite, "", 14, Palette.UiInk, () =>
                 {
-                    if (vk == "owl") _game?.Audio?.PlayOwlHoot();
+                    if (vk == "owley" || vk == "owley_2" || vk == "owl") _game?.Audio?.PlayOwlHoot();
                     else _game?.Audio?.PlayChime("dress");
                     _game?.Audio?.PlayVoice(vk, true);
                 });

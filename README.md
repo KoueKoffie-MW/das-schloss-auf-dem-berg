@@ -6,7 +6,7 @@ A cozy, **zero-reading**, **zero-fail** 3D fairytale diorama adventure built for
 
 Get the latest build from the **[Releases page](https://github.com/KoueKoffie-MW/das-schloss-auf-dem-berg/releases/latest)**:
 
-1. Tap **`DasSchlossAufDemBerg-v1.1.0.apk`** on the Latest Release page to download it.
+1. Tap **`DasSchlossAufDemBerg-v1.1.1.apk`** on the Latest Release page to download it.
 2. Open the downloaded file on your Android phone or tablet. If prompted, tap **Settings** and enable **Allow from this source** for your browser.
 3. Tap **Install**, then **Open** — turn the device sideways (**landscape**) and play!
 

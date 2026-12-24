@@ -559,7 +559,26 @@ namespace Schloss.Editor
                 hud.PreviewShowSplashForCapture(cam);
                 RenderToPng(cam, w, h, "Builds/verify_hud_splash_picker.png");
 
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), PNGs written to Builds/.");
+                // 6. Verify DE / AF / EN voice parity and Mathilda + Owley voice clips imported cleanly
+                string[] requiredVoiceKeys =
+                {
+                    "welcome", "welcome_mathilda", "rose_2", "rose_2_mathilda",
+                    "owley", "owley_2", "eat_cupcake_mathilda", "tuck_bed_mathilda",
+                    "bridge_open", "stairs_up", "day_night", "animal_fawn",
+                    "animal_fox", "animal_hedgehog", "animal_squirrel", "frog_ribbit",
+                    "twirl_2", "rose_3", "rose_4", "owl", "pour_tea", "butterfly",
+                };
+                foreach (var lang in new[] { "de", "af", "en" })
+                {
+                    foreach (var vk in requiredVoiceKeys)
+                    {
+                        var ac = Resources.Load<AudioClip>($"Audio/{lang}/{vk}");
+                        if (ac == null)
+                            throw new Exception($"VerifySceneRender FAIL: missing AudioClip Audio/{lang}/{vk}");
+                    }
+                }
+
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
             }
             finally
             {

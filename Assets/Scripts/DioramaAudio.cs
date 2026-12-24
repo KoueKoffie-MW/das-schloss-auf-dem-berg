@@ -16,6 +16,7 @@ namespace Schloss
 
         public bool Muted { get; private set; }
         public VoiceLang Language { get; private set; } = VoiceLang.de;
+        public HeroId Hero { get; private set; } = HeroId.Ansunet;
         private string _currentMusic = "";
 
         private void Awake()
@@ -56,6 +57,11 @@ namespace Schloss
             Language = lang;
         }
 
+        public void SetHero(HeroId hero)
+        {
+            Hero = hero;
+        }
+
         public void SetMusicForDiorama(DioramaId id)
         {
             string key = id == DioramaId.RoseFountain ? "music_meadow"
@@ -78,9 +84,18 @@ namespace Schloss
             if (_voiceSource.isPlaying && !interrupt) return;
 
             string langStr = Language.ToString();
-            var clip = LoadCached("Audio/" + langStr + "/" + key);
+            AudioClip clip = null;
+            if (Hero == HeroId.Mathilda)
+                clip = LoadCached("Audio/" + langStr + "/" + key + "_mathilda");
+            if (clip == null)
+                clip = LoadCached("Audio/" + langStr + "/" + key);
             if (clip == null && Language != VoiceLang.de)
-                clip = LoadCached("Audio/de/" + key);
+            {
+                if (Hero == HeroId.Mathilda)
+                    clip = LoadCached("Audio/de/" + key + "_mathilda");
+                if (clip == null)
+                    clip = LoadCached("Audio/de/" + key);
+            }
 
             if (clip != null)
             {
