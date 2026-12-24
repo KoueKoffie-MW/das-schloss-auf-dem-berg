@@ -80,6 +80,24 @@ namespace Schloss
         BalloonBurst,
     }
 
+    public enum ToyKind
+    {
+        SlideBlock,
+        Elevator,
+        Bridge,
+    }
+
+    [Serializable]
+    public class ToyControlInfo
+    {
+        public string id;
+        public ToyKind kind;
+        public Color color;
+        public bool isActive;
+        public bool playerStandingOn;
+        public bool highlighted;
+    }
+
     [Serializable]
     public class DioramaCell
     {
@@ -205,5 +223,6 @@ namespace Schloss
         public bool muted;
         public VoiceLang lang;
         public bool freeRoam;
+        public List<ToyControlInfo> toys = new List<ToyControlInfo>();
     }
 }

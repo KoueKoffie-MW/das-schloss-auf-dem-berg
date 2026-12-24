@@ -24,6 +24,29 @@ namespace Schloss
         private Sprite _circleGoldSprite;
         private Sprite _cardSprite;
         private Sprite _btnPinkSprite;
+        private Sprite _toyFillSprite;
+        private Sprite _toyGlowRingSprite;
+        private Sprite _iconUpSprite;
+        private Sprite _iconDownSprite;
+        private Sprite _iconSlideSprite;
+        private Sprite _iconBridgeSprite;
+
+        private class ToyBtnEntry
+        {
+            public string id;
+            public ToyKind kind;
+            public Button btn;
+            public Image bgImg;
+            public Image iconImg;
+            public Image glowImg;
+            public RectTransform rt;
+            public bool pulsing;
+        }
+
+        private RectTransform _toyDockRt;
+        private Transform _toyDockRow;
+        private readonly List<ToyBtnEntry> _toyEntries = new List<ToyBtnEntry>();
+        private string _toyLayoutSig = "";
 
         private GameObject _splashPanel;
         private GameObject _hudPanel;
@@ -88,6 +111,12 @@ namespace Schloss
             _circleGoldSprite = Palette.MakeRoundedSprite(64, 30f, Palette.UiCrownEmpty, Palette.GoldAccent, 4f);
             _cardSprite       = Palette.MakeRoundedSprite(64, 22f, Palette.UiCream, Palette.PureWhite, 4f);
             _btnPinkSprite    = Palette.MakeRoundedSprite(64, 28f, Palette.UiPinkMid, Palette.PureWhite, 4f);
+            _toyFillSprite    = Palette.MakeRoundedSprite(64, 30f, Palette.PureWhite, Palette.PureWhite, 3.5f);
+            _toyGlowRingSprite = Palette.MakeRingSprite(72, 6f);
+            _iconUpSprite     = Palette.MakeArrowIconSprite(true);
+            _iconDownSprite   = Palette.MakeArrowIconSprite(false);
+            _iconSlideSprite  = Palette.MakeSlideIconSprite();
+            _iconBridgeSprite = Palette.MakeBridgeIconSprite();
 
             var canvasGo = new GameObject("SchlossHudCanvas");
             canvasGo.transform.SetParent(transform, false);
@@ -145,6 +174,17 @@ namespace Schloss
                 {
                     _resetArmed = false;
                     if (_resetBtnText != null) _resetBtnText.text = "Reset Progress";
+                }
+            }
+            for (int i = 0; i < _toyEntries.Count; i++)
+            {
+                var entry = _toyEntries[i];
+                if (entry.pulsing)
+                {
+                    if (entry.glowImg != null)
+                        entry.glowImg.transform.localScale = Vector3.one * (1.0f + Mathf.Sin(Time.unscaledTime * 6.5f) * 0.08f);
+                    if (entry.rt != null)
+                        entry.rt.localScale = Vector3.one * (1.0f + Mathf.Abs(Mathf.Sin(Time.unscaledTime * 5.0f)) * 0.06f);
                 }
             }
         }
@@ -278,6 +318,21 @@ namespace Schloss
 
             var twirlBtn = MakeButton("TwirlBtn", _hudSafeArea, _btnPinkSprite, "Spin", 17, Palette.PureWhite, () => _game?.TriggerTwirl());
             SetRect(twirlBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-50f, 52f), new Vector2(68f, 68f));
+
+            // Bottom-Center: Dedicated Color-Coded Mechanism Control Dock (Slide Blocks, Elevators, Rainbow Bridges)
+            var toyDock = MakeImage("ToyDock", _hudSafeArea, _pillSprite, new Color(1f, 1f, 1f, 0.92f), true);
+            _toyDockRt = toyDock.rectTransform;
+            _toyDockRow = toyDock.transform;
+            SetRect(_toyDockRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-30f, 52f), new Vector2(240f, 80f));
+            var dockLayout = toyDock.gameObject.AddComponent<HorizontalLayoutGroup>();
+            dockLayout.childAlignment = TextAnchor.MiddleCenter;
+            dockLayout.spacing = 14f;
+            dockLayout.padding = new RectOffset(16, 16, 8, 8);
+            dockLayout.childControlWidth = false;
+            dockLayout.childControlHeight = false;
+            dockLayout.childForceExpandWidth = false;
+            dockLayout.childForceExpandHeight = false;
+            toyDock.gameObject.SetActive(false);
         }
 
         private void ApplySafeArea(bool force = false)
@@ -559,6 +614,128 @@ namespace Schloss
                 _freeRoamLabel.text = snap.freeRoam ? "Free-Roam Mode: On" : "Free-Roam Mode: Off";
             foreach (var kv in _langBtns)
                 kv.Value.GetComponent<Image>().sprite = kv.Key == snap.lang ? _circlePinkSprite : _pillSprite;
+
+            RefreshToyDock(snap.toys);
+        }
+
+        private void RefreshToyDock(List<ToyControlInfo> toys)
+        {
+            if (_toyDockRt == null || _toyDockRow == null) return;
+            if (toys == null || toys.Count == 0)
+            {
+                _toyDockRt.gameObject.SetActive(false);
+                return;
+            }
+            _toyDockRt.gameObject.SetActive(true);
+
+            var sigBuilder = new System.Text.StringBuilder();
+            for (int i = 0; i < toys.Count; i++)
+            {
+                if (i > 0) sigBuilder.Append('|');
+                sigBuilder.Append(toys[i].id);
+            }
+            string sig = sigBuilder.ToString();
+
+            if (sig != _toyLayoutSig)
+            {
+                _toyLayoutSig = sig;
+                for (int i = _toyDockRow.childCount - 1; i >= 0; i--)
+                {
+                    var old = _toyDockRow.GetChild(i).gameObject;
+                    old.transform.SetParent(null, false);
+                    if (Application.isPlaying) Destroy(old);
+                    else DestroyImmediate(old);
+                }
+                _toyEntries.Clear();
+
+                float dockW = 32f + toys.Count * 62f + Mathf.Max(0, toys.Count - 1) * 14f;
+                _toyDockRt.sizeDelta = new Vector2(dockW, 80f);
+
+                for (int i = 0; i < toys.Count; i++)
+                {
+                    var toy = toys[i];
+                    var capturedId = toy.id;
+                    var capturedKind = toy.kind;
+
+                    var holder = new GameObject("ToyBtn_" + toy.id);
+                    holder.transform.SetParent(_toyDockRow, false);
+                    var hrt = holder.AddComponent<RectTransform>();
+                    hrt.sizeDelta = new Vector2(62f, 62f);
+                    var le = holder.AddComponent<LayoutElement>();
+                    le.preferredWidth = 62f;
+                    le.preferredHeight = 62f;
+
+                    var glowImg = MakeImage("GlowRing", holder.transform, _toyGlowRingSprite, Palette.GoldAccent, false);
+                    glowImg.raycastTarget = false;
+                    SetRect(glowImg.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(76f, 76f));
+                    glowImg.gameObject.SetActive(false);
+
+                    var btn = MakeButton("Btn", holder.transform, _toyFillSprite, "", 14, Palette.UiInk, () => _game?.ActivateToy(capturedKind, capturedId));
+                    var brt = btn.GetComponent<RectTransform>();
+                    Stretch(brt);
+                    var bgImg = btn.GetComponent<Image>();
+                    bgImg.color = toy.color;
+
+                    var iconImg = MakeImage("Icon", btn.transform, _iconSlideSprite, Palette.PureWhite, false);
+                    iconImg.preserveAspect = true;
+                    iconImg.raycastTarget = false;
+                    SetRect(iconImg.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(38f, 38f));
+
+                    _toyEntries.Add(new ToyBtnEntry
+                    {
+                        id = toy.id,
+                        kind = toy.kind,
+                        btn = btn,
+                        bgImg = bgImg,
+                        iconImg = iconImg,
+                        glowImg = glowImg,
+                        rt = hrt,
+                        pulsing = false,
+                    });
+                }
+            }
+
+            for (int i = 0; i < toys.Count && i < _toyEntries.Count; i++)
+            {
+                var toy = toys[i];
+                var entry = _toyEntries[i];
+                entry.bgImg.color = toy.color;
+                switch (toy.kind)
+                {
+                    case ToyKind.Elevator:
+                        entry.iconImg.sprite = toy.isActive ? _iconDownSprite : _iconUpSprite;
+                        break;
+                    case ToyKind.SlideBlock:
+                        entry.iconImg.sprite = _iconSlideSprite;
+                        break;
+                    case ToyKind.Bridge:
+                        entry.iconImg.sprite = _iconBridgeSprite;
+                        break;
+                }
+                entry.pulsing = toy.playerStandingOn || toy.highlighted;
+                entry.glowImg.gameObject.SetActive(entry.pulsing);
+                if (!entry.pulsing)
+                {
+                    entry.glowImg.transform.localScale = Vector3.one;
+                    entry.rt.localScale = Vector3.one;
+                }
+            }
+        }
+
+        /// <summary>Switches HUD canvas to ScreenSpaceCamera briefly so offline RenderTexture verification captures HUD + 3D world.</summary>
+        public void PreviewShowHudForCapture(Camera cam)
+        {
+            EnsureBuilt();
+            if (_splashPanel != null) _splashPanel.SetActive(false);
+            if (_hudPanel != null) _hudPanel.SetActive(true);
+            if (_canvas != null && cam != null)
+            {
+                _canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                _canvas.worldCamera = cam;
+                _canvas.planeDistance = 1f;
+            }
+            if (_game != null) ApplySnapshot(_game.GetSnapshot());
+            Canvas.ForceUpdateCanvases();
         }
 
         // --- UI Helpers ---

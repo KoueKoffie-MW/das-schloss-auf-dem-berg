@@ -549,11 +549,8 @@ namespace Schloss
         {
             _playerGroup = new GameObject("Ansunet");
             _playerGroup.transform.SetParent(_islandRoot, false);
-            var pCol = _playerGroup.AddComponent<CapsuleCollider>();
-            pCol.center = new Vector3(0f, 0.72f, 0f);
-            pCol.radius = 0.42f;
-            pCol.height = 1.44f;
-            _playerGroup.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Ansunet };
+            // No collider on Ansunet so world taps pass cleanly through to the tile/block/elevator beneath her.
+            // Twirling is controlled via the dedicated bottom-right pink Spin HUD button.
             AddContactShadow(_playerGroup.transform, 0.96f);
 
             var ansPrefab = LoadModelPrefab("ansunet_3d");
@@ -591,8 +588,8 @@ namespace Schloss
             _hobbiGroup = new GameObject("Hobbi");
             _hobbiGroup.transform.SetParent(_islandRoot, false);
             var hCol = _hobbiGroup.AddComponent<SphereCollider>();
-            hCol.center = new Vector3(0f, 0.36f, 0f);
-            hCol.radius = 0.40f;
+            hCol.center = new Vector3(0f, 0.28f, 0f);
+            hCol.radius = 0.28f;
             _hobbiGroup.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Hobbi };
             AddContactShadow(_hobbiGroup.transform, 0.62f);
 
@@ -740,6 +737,23 @@ namespace Schloss
             }
         }
 
+        public void ActivateToy(ToyKind kind, string id)
+        {
+            if (_data == null || string.IsNullOrEmpty(id)) return;
+            switch (kind)
+            {
+                case ToyKind.SlideBlock:
+                    ToggleSlideBlock(id);
+                    break;
+                case ToyKind.Elevator:
+                    ToggleElevator(id);
+                    break;
+                case ToyKind.Bridge:
+                    ToggleBridge(id);
+                    break;
+            }
+        }
+
         public void SummonFairyHint()
         {
             // Smart Captain Toad hint: point to the actual SWITCH/BLOCK/ELEVATOR blocking the next chest!
@@ -830,6 +844,47 @@ namespace Schloss
                 if (c.isCrownFinale) { if (c.opened) crownFound = true; }
                 else { regTotal++; if (c.opened) regFound++; }
             }
+            var toys = new List<ToyControlInfo>();
+            int rpx = Mathf.RoundToInt(_px);
+            int rpz = Mathf.RoundToInt(_pz);
+            foreach (var el in _data.elevators)
+            {
+                toys.Add(new ToyControlInfo
+                {
+                    id = el.id,
+                    kind = ToyKind.Elevator,
+                    color = Palette.FlowerPink,
+                    isActive = el.currentUp,
+                    playerStandingOn = (_ridingElevId == el.id) || (rpx == el.x && rpz == el.z),
+                    highlighted = _elevs.TryGetValue(el.id, out var ert) && ert.hintTimer > 0f,
+                });
+            }
+            foreach (var sb in _data.slideBlocks)
+            {
+                int sx = sb.extended ? sb.bx : sb.ax;
+                int sz = sb.extended ? sb.bz : sb.az;
+                toys.Add(new ToyControlInfo
+                {
+                    id = sb.id,
+                    kind = ToyKind.SlideBlock,
+                    color = sb.color,
+                    isActive = sb.extended,
+                    playerStandingOn = (_ridingSlideId == sb.id) || (rpx == sx && rpz == sz && Mathf.Abs(_pElev - sb.elev) < 0.25f),
+                    highlighted = _slides.TryGetValue(sb.id, out var srt) && srt.hintTimer > 0f,
+                });
+            }
+            foreach (var br in _data.bridges)
+            {
+                toys.Add(new ToyControlInfo
+                {
+                    id = br.id,
+                    kind = ToyKind.Bridge,
+                    color = Palette.GoldAccent,
+                    isActive = br.open,
+                    playerStandingOn = false,
+                    highlighted = _bridges.TryGetValue(br.id, out var brt) && brt.hintTimer > 0f,
+                });
+            }
             return new HudSnapshot
             {
                 currentDiorama = _currentId,
@@ -844,6 +899,7 @@ namespace Schloss
                 muted = _audio != null && _audio.Muted,
                 lang = _audio != null ? _audio.Language : VoiceLang.de,
                 freeRoam = _freeRoam,
+                toys = toys,
             };
         }
 
@@ -1692,10 +1748,12 @@ namespace Schloss
             Vector3? bestPos = null;
             Vector3 tPos = GridToWorld(target.x, target.z, target.elev);
 
+            bool anyHighlighted = false;
             foreach (var br in _bridges.Values)
             {
                 if (br.def.open) continue;
                 br.hintTimer = 2.6f;
+                anyHighlighted = true;
                 Vector3 wp = GridToWorld(br.def.wheelX, br.def.wheelZ, br.def.wheelElev) + Vector3.up * 1.1f;
                 float d = Vector3.Distance(wp, tPos);
                 if (d < bestDist) { bestDist = d; bestPos = wp; }
@@ -1705,6 +1763,7 @@ namespace Schloss
                 if (el.def.highElev == target.elev && !el.def.currentUp)
                 {
                     el.hintTimer = 2.6f;
+                    anyHighlighted = true;
                     Vector3 wp = GridToWorld(el.def.wheelX, el.def.wheelZ, el.def.wheelElev) + Vector3.up * 1.1f;
                     float d = Vector3.Distance(wp, tPos);
                     if (d < bestDist) { bestDist = d; bestPos = wp; }
@@ -1714,10 +1773,12 @@ namespace Schloss
             {
                 if (sb.def.elev != target.elev || sb.def.extended) continue;
                 sb.hintTimer = 2.6f;
+                anyHighlighted = true;
                 Vector3 wp = GridToWorld(sb.def.ax, sb.def.az, sb.def.elev) + Vector3.up * 0.9f;
                 float d = Vector3.Distance(wp, tPos);
                 if (d < bestDist) { bestDist = d; bestPos = wp; }
             }
+            if (anyHighlighted) EmitHud();
             return bestPos;
         }
 
@@ -1747,8 +1808,7 @@ namespace Schloss
                         _audio.PlayChime("hop");
                         return;
                     case HitKind.Ansunet:
-                        TriggerTwirl();
-                        return;
+                        continue;
                     case HitKind.Hobbi:
                         _hobbiHappyTimer = 1.3f;
                         SpawnBurst(GridToWorld(_hx, _hz, _hElev) + Vector3.up * 0.5f, 12, Palette.ParticleHearts);
@@ -1756,9 +1816,63 @@ namespace Schloss
                         _audio.PlayRandomVoice(new[] { "hobbi", "hobbi_2" }, true);
                         return;
                     case HitKind.SlideBlock:
-                        ToggleSlideBlock(info.id);
+                        if (_slides.TryGetValue(info.id, out var srt))
+                        {
+                            var sb = srt.def;
+                            int cx = sb.extended ? sb.bx : sb.ax;
+                            int cz = sb.extended ? sb.bz : sb.az;
+                            if (Mathf.RoundToInt(_px) == cx && Mathf.RoundToInt(_pz) == cz && Mathf.Abs(_pElev - sb.elev) < 0.25f)
+                            {
+                                srt.hintTimer = 1.8f;
+                                EmitHud();
+                                _audio.PlayChime("hop");
+                                return;
+                            }
+                            var sbPath = FindPath(_px, _pz, cx, cz);
+                            if (sbPath.Count > 0)
+                            {
+                                _path.Clear();
+                                _path.AddRange(sbPath);
+                                _pendingAction = null;
+                                ShowTapRing(cx, cz, sb.elev);
+                                _audio.PlayChime("tap");
+                            }
+                            else
+                            {
+                                srt.hintTimer = 1.8f;
+                                EmitHud();
+                                _audio.PlayChime("hop");
+                            }
+                        }
                         return;
                     case HitKind.Elevator:
+                        if (_elevs.TryGetValue(info.id, out var ert))
+                        {
+                            var el = ert.def;
+                            if (Mathf.RoundToInt(_px) == el.x && Mathf.RoundToInt(_pz) == el.z)
+                            {
+                                ert.hintTimer = 1.8f;
+                                EmitHud();
+                                _audio.PlayChime("hop");
+                                return;
+                            }
+                            var elPath = FindPath(_px, _pz, el.x, el.z);
+                            if (elPath.Count > 0)
+                            {
+                                _path.Clear();
+                                _path.AddRange(elPath);
+                                _pendingAction = null;
+                                ShowTapRing(el.x, el.z, el.currentUp ? el.highElev : el.lowElev);
+                                _audio.PlayChime("tap");
+                            }
+                            else
+                            {
+                                ert.hintTimer = 1.8f;
+                                EmitHud();
+                                _audio.PlayChime("hop");
+                            }
+                        }
+                        return;
                     case HitKind.ElevWheel:
                         ToggleElevator(info.id);
                         return;
@@ -1859,10 +1973,11 @@ namespace Schloss
             var sb = rt.def;
             int oldX = sb.extended ? sb.bx : sb.ax;
             int oldZ = sb.extended ? sb.bz : sb.az;
-            bool riding = Mathf.RoundToInt(_px) == oldX && Mathf.RoundToInt(_pz) == oldZ && Mathf.Abs(_pElev - sb.elev) < 0.2f;
+            bool riding = (_ridingSlideId == id) || (Mathf.RoundToInt(_px) == oldX && Mathf.RoundToInt(_pz) == oldZ && Mathf.Abs(_pElev - sb.elev) < 0.25f);
 
             sb.extended = !sb.extended;
             rt.targetT = sb.extended ? 1f : 0f;
+            rt.hintTimer = 0f;
             _path.Clear();
             if (riding) _ridingSlideId = id;
 
@@ -1871,6 +1986,7 @@ namespace Schloss
             SpawnBurst(GridToWorld(nx, nz, sb.elev) + Vector3.up * 0.4f, 12, new[] { sb.color, Palette.GoldAccent, Palette.PureWhite });
             _audio.PlayMarimba(sb.extended ? 4 : 1);
             _audio.PlayChime("bridge");
+            EmitHud();
         }
 
         private void ToggleElevator(string id)
@@ -1880,15 +1996,17 @@ namespace Schloss
             el.currentUp = !el.currentUp;
             rt.targetT = el.currentUp ? 1f : 0f;
             rt.spinTimer = 1.6f;
+            rt.hintTimer = 0f;
             _path.Clear();
 
-            if (Mathf.RoundToInt(_px) == el.x && Mathf.RoundToInt(_pz) == el.z)
+            if (_ridingElevId == id || (Mathf.RoundToInt(_px) == el.x && Mathf.RoundToInt(_pz) == el.z))
                 _ridingElevId = id;
 
             Vector3 wp = GridToWorld(el.x, el.z, el.currentUp ? el.highElev : el.lowElev);
             SpawnBurst(wp + Vector3.up * 0.4f, 12, Palette.ParticlePetals);
             _audio.PlayChime("bridge");
             _audio.PlayVoice("stairs_up", true);
+            EmitHud();
         }
 
         private void ToggleBridge(string id)
@@ -1912,11 +2030,13 @@ namespace Schloss
             br.open = !br.open;
             rt.targetT = br.open ? 1f : 0f;
             rt.spinTimer = 1.8f;
+            rt.hintTimer = 0f;
             _path.Clear();
             foreach (var t in br.tiles)
                 SpawnBurst(GridToWorld(t.x, t.y, t.z) + Vector3.up * 0.3f, 12, Palette.Rainbow);
             _audio.PlayChime("bridge");
             if (br.open) _audio.PlayVoice("bridge_open", true);
+            EmitHud();
         }
 
         private void PluckPatch(string id)
@@ -2062,6 +2182,8 @@ namespace Schloss
             // Gentle floating island hover
             _islandRoot.localPosition = new Vector3(0f, Mathf.Sin(tNow * 1.1f) * 0.06f, 0f);
 
+            bool hudDirty = false;
+
             // Slide blocks & riding
             foreach (var rt in _slides.Values)
             {
@@ -2077,12 +2199,19 @@ namespace Schloss
                     if (_ridingSlideId == sb.id)
                     {
                         _px = gx; _pz = gz; _pElev = sb.elev;
-                        if (Mathf.Abs(rt.t - rt.targetT) < 0.01f) _ridingSlideId = null;
+                        if (Mathf.Abs(rt.t - rt.targetT) < 0.01f)
+                        {
+                            _px = sb.extended ? sb.bx : sb.ax;
+                            _pz = sb.extended ? sb.bz : sb.az;
+                            _ridingSlideId = null;
+                            hudDirty = true;
+                        }
                     }
                 }
                 if (rt.hintTimer > 0f)
                 {
                     rt.hintTimer -= dt;
+                    if (rt.hintTimer <= 0f) { rt.hintTimer = 0f; hudDirty = true; }
                     float s = 0.46f + Mathf.Abs(Mathf.Sin(tNow * 9f)) * 0.16f;
                     rt.glow.transform.localScale = new Vector3(s, 0.06f, s);
                 }
@@ -2106,13 +2235,23 @@ namespace Schloss
                     {
                         _pElev = elev;
                         _hElev = elev;
-                        if (Mathf.Abs(rt.t - rt.targetT) < 0.01f) _ridingElevId = null;
+                        if (Mathf.Abs(rt.t - rt.targetT) < 0.01f)
+                        {
+                            _pElev = el.currentUp ? el.highElev : el.lowElev;
+                            _hElev = _pElev;
+                            _ridingElevId = null;
+                            hudDirty = true;
+                        }
                     }
                 }
                 float spin = (rt.spinTimer > 0f || rt.hintTimer > 0f) ? 280f : 38f;
                 rt.wheelHub.Rotate(0f, spin * dt, 0f);
                 if (rt.spinTimer > 0f) rt.spinTimer -= dt;
-                if (rt.hintTimer > 0f) rt.hintTimer -= dt;
+                if (rt.hintTimer > 0f)
+                {
+                    rt.hintTimer -= dt;
+                    if (rt.hintTimer <= 0f) { rt.hintTimer = 0f; hudDirty = true; }
+                }
             }
 
             // Bridges
@@ -2138,7 +2277,11 @@ namespace Schloss
                 float spin = (rt.spinTimer > 0f || rt.hintTimer > 0f) ? 280f : 38f;
                 rt.wheelHub.Rotate(0f, spin * dt, 0f);
                 if (rt.spinTimer > 0f) rt.spinTimer -= dt;
-                if (rt.hintTimer > 0f) rt.hintTimer -= dt;
+                if (rt.hintTimer > 0f)
+                {
+                    rt.hintTimer -= dt;
+                    if (rt.hintTimer <= 0f) { rt.hintTimer = 0f; hudDirty = true; }
+                }
             }
 
             // Pluck ribbons, roses, chests (anchored sine — zero drift!)
@@ -2271,6 +2414,7 @@ namespace Schloss
             }
 
             UpdateCharacters(dt);
+            if (hudDirty) EmitHud();
         }
 
         private void UpdateCharacters(float dt)
@@ -2295,6 +2439,7 @@ namespace Schloss
                     foreach (var c in _data.chests)
                         if (!c.opened && Mathf.Abs(_px - c.x) < 0.72f && Mathf.Abs(_pz - c.z) < 0.72f)
                             OpenChest(c.id);
+                    EmitHud();
                 }
                 else
                 {

@@ -376,6 +376,8 @@ namespace Schloss.Editor
 
             var ctrl = UnityEngine.Object.FindAnyObjectByType<DioramaGameController>();
             if (ctrl == null) throw new Exception("VerifySceneRender FAIL: DioramaGameController not found in Main.unity");
+            var hud = UnityEngine.Object.FindAnyObjectByType<DioramaHudController>();
+            if (hud == null) throw new Exception("VerifySceneRender FAIL: DioramaHudController not found in Main.unity");
 
             ctrl.EnsureInitialized();
             var snap = ctrl.GetSnapshot();
@@ -393,9 +395,25 @@ namespace Schloss.Editor
 
             try
             {
-                // 1. Island 1 - Rose Fountain (starter outfit)
+                // Verify Ansunet has no raycast-blocking collider on _playerGroup
+                var ansunetGo = GameObject.Find("Ansunet");
+                if (ansunetGo == null) throw new Exception("VerifySceneRender FAIL: Ansunet object missing");
+                if (ansunetGo.GetComponent<Collider>() != null)
+                    throw new Exception("VerifySceneRender FAIL: Ansunet still has a Collider blocking taps!");
+
+                // 1. Island 1 - Rose Fountain (starter outfit) + ToyDock check
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
                 ctrl.PreviewFaceCharactersFront();
+                var snap1 = ctrl.GetSnapshot();
+                if (snap1.toys == null || snap1.toys.Count != 3)
+                    throw new Exception($"VerifySceneRender FAIL: Island I expected 3 toys, got {snap1.toys?.Count ?? -1}");
+
+                ctrl.ActivateToy(ToyKind.SlideBlock, "rf_block_west");
+                var toggledWest = ctrl.GetSnapshot().toys.Find(t => t.id == "rf_block_west");
+                if (toggledWest == null || !toggledWest.isActive)
+                    throw new Exception("VerifySceneRender FAIL: ActivateToy failed to extend rf_block_west");
+                ctrl.ActivateToy(ToyKind.SlideBlock, "rf_block_west");
+
                 FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 16.5f, 1.55f);
                 RenderToPng(cam, w, h, "Builds/verify_island1_rose_fountain.png");
 
@@ -415,16 +433,32 @@ namespace Schloss.Editor
                 // 3. Island 2 - Rainbow Elevator
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RainbowElevator, OutfitId.unicorn_gown);
                 ctrl.PreviewFaceCharactersFront();
+                var snap2 = ctrl.GetSnapshot();
+                if (snap2.toys == null || snap2.toys.Count != 3)
+                    throw new Exception($"VerifySceneRender FAIL: Island II expected 3 toys, got {snap2.toys?.Count ?? -1}");
                 FrameOrbit(cam, Mathf.PI * 0.22f, 0.88f, 18.8f, 2.0f);
                 RenderToPng(cam, w, h, "Builds/verify_island2_rainbow_elevator.png");
 
-                // 4. Island 3 - Castle Tower (crown gown)
+                // 4. Island 3 - Castle Tower (crown gown) + clean 3D capture
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.CastleTower, OutfitId.crown_gown);
                 ctrl.PreviewFaceCharactersFront();
+                var snap3 = ctrl.GetSnapshot();
+                if (snap3.toys == null || snap3.toys.Count != 4)
+                    throw new Exception($"VerifySceneRender FAIL: Island III expected 4 toys, got {snap3.toys?.Count ?? -1}");
                 FrameOrbit(cam, Mathf.PI * 0.20f, 0.88f, 20.5f, 2.45f);
                 RenderToPng(cam, w, h, "Builds/verify_island3_castle_tower.png");
 
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, 4 PNGs written to Builds/.");
+                // 5. HUD + ToyDock captures (Island III worst-case 4 buttons + Door, and Island I 3 buttons)
+                hud.PreviewShowHudForCapture(cam);
+                RenderToPng(cam, w, h, "Builds/verify_hud_island3_toydock.png");
+
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewFaceCharactersFront();
+                FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 16.5f, 1.55f);
+                hud.PreviewShowHudForCapture(cam);
+                RenderToPng(cam, w, h, "Builds/verify_hud_island1_toydock.png");
+
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), PNGs written to Builds/.");
             }
             finally
             {

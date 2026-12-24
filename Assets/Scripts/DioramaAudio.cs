@@ -74,7 +74,7 @@ namespace Schloss
 
         public void PlayVoice(string key, bool interrupt = false)
         {
-            if (Muted || string.IsNullOrEmpty(key)) return;
+            if (Muted || _voiceSource == null || string.IsNullOrEmpty(key)) return;
             if (_voiceSource.isPlaying && !interrupt) return;
 
             string langStr = Language.ToString();
@@ -160,6 +160,7 @@ namespace Schloss
 
         private void PlaySequence(float[] freqs, float stepSec, float noteDur, float volume)
         {
+            if (_sfxSource == null) return;
             const int sr = 22050;
             float totalSec = (freqs.Length - 1) * stepSec + noteDur + 0.02f;
             int samples = Mathf.Max(64, Mathf.CeilToInt(totalSec * sr));

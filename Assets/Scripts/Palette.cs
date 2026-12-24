@@ -385,5 +385,137 @@ namespace Schloss
             tex.Apply(false, false);
             return tex;
         }
+
+        private static Sprite FinishIconSprite(Color[] px, int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+        }
+
+        private static float SdSegment(Vector2 p, Vector2 a, Vector2 b)
+        {
+            Vector2 pa = p - a;
+            Vector2 ba = b - a;
+            float h = Mathf.Clamp01(Vector2.Dot(pa, ba) / Mathf.Max(0.0001f, Vector2.Dot(ba, ba)));
+            return (pa - ba * h).magnitude;
+        }
+
+        private static Color ShadeIconPixel(float dist, float halfWidth, float outlineWidth)
+        {
+            float fillAlpha = Mathf.Clamp01((halfWidth + 0.8f - dist) / 1.4f);
+            float outAlpha = Mathf.Clamp01((halfWidth + outlineWidth + 0.8f - dist) / 1.4f);
+            if (outAlpha <= 0f) return new Color(0f, 0f, 0f, 0f);
+            Color outlineCol = new Color(UiInk.r, UiInk.g, UiInk.b, 0.45f * outAlpha);
+            return Color.Lerp(outlineCol, PureWhite, fillAlpha);
+        }
+
+        /// <summary>Creates a bold pure-white vertical arrow sprite with subtle dark-berry outline.</summary>
+        public static Sprite MakeArrowIconSprite(bool pointUp)
+        {
+            const int S = 64;
+            var px = new Color[S * S];
+            float ySign = pointUp ? 1f : -1f;
+            Vector2 shaftBot = new Vector2(32f, 32f - 17f * ySign);
+            Vector2 shaftTop = new Vector2(32f, 32f + 14f * ySign);
+            Vector2 tip = new Vector2(32f, 32f + 18f * ySign);
+            Vector2 leftWing = new Vector2(15f, 32f + 1f * ySign);
+            Vector2 rightWing = new Vector2(49f, 32f + 1f * ySign);
+
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    Vector2 p = new Vector2(x + 0.5f, y + 0.5f);
+                    float d = Mathf.Min(
+                        SdSegment(p, shaftBot, shaftTop),
+                        Mathf.Min(SdSegment(p, tip, leftWing), SdSegment(p, tip, rightWing))
+                    );
+                    px[y * S + x] = ShadeIconPixel(d, 4.4f, 1.8f);
+                }
+            }
+            return FinishIconSprite(px, S);
+        }
+
+        /// <summary>Creates a bold pure-white double-ended horizontal arrow sprite for slide block controls.</summary>
+        public static Sprite MakeSlideIconSprite()
+        {
+            const int S = 64;
+            var px = new Color[S * S];
+            Vector2 leftTip = new Vector2(10f, 32f);
+            Vector2 rightTip = new Vector2(54f, 32f);
+            Vector2 barL = new Vector2(14f, 32f);
+            Vector2 barR = new Vector2(50f, 32f);
+            Vector2 lUp = new Vector2(22f, 44f);
+            Vector2 lDn = new Vector2(22f, 20f);
+            Vector2 rUp = new Vector2(42f, 44f);
+            Vector2 rDn = new Vector2(42f, 20f);
+
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    Vector2 p = new Vector2(x + 0.5f, y + 0.5f);
+                    float d = SdSegment(p, barL, barR);
+                    d = Mathf.Min(d, SdSegment(p, leftTip, lUp));
+                    d = Mathf.Min(d, SdSegment(p, leftTip, lDn));
+                    d = Mathf.Min(d, SdSegment(p, rightTip, rUp));
+                    d = Mathf.Min(d, SdSegment(p, rightTip, rDn));
+                    px[y * S + x] = ShadeIconPixel(d, 4.0f, 1.8f);
+                }
+            }
+            return FinishIconSprite(px, S);
+        }
+
+        /// <summary>Creates a bold pure-white semicircular arch bridge sprite with end piers.</summary>
+        public static Sprite MakeBridgeIconSprite()
+        {
+            const int S = 64;
+            var px = new Color[S * S];
+            Vector2 center = new Vector2(32f, 22f);
+            const float archR = 19f;
+
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    Vector2 p = new Vector2(x + 0.5f, y + 0.5f);
+                    float dArch = float.MaxValue;
+                    if (p.y >= 21.5f)
+                        dArch = Mathf.Abs(Vector2.Distance(p, center) - archR);
+                    float dDeck = SdSegment(p, new Vector2(9f, 24f), new Vector2(55f, 24f));
+                    float dPierL = SdSegment(p, new Vector2(13f, 17f), new Vector2(13f, 25f));
+                    float dPierR = SdSegment(p, new Vector2(51f, 17f), new Vector2(51f, 25f));
+                    float d = Mathf.Min(Mathf.Min(dArch, dDeck), Mathf.Min(dPierL, dPierR));
+                    px[y * S + x] = ShadeIconPixel(d, 3.8f, 1.8f);
+                }
+            }
+            return FinishIconSprite(px, S);
+        }
+
+        /// <summary>Creates a crisp anti-aliased hollow ring sprite for pulsing button highlights.</summary>
+        public static Sprite MakeRingSprite(int size = 72, float thicknessPx = 6f)
+        {
+            var px = new Color[size * size];
+            float half = size * 0.5f;
+            float ringR = half - thicknessPx * 0.5f - 1.5f;
+            float halfThick = thicknessPx * 0.5f;
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = x + 0.5f - half;
+                    float dy = y + 0.5f - half;
+                    float dist = Mathf.Abs(Mathf.Sqrt(dx * dx + dy * dy) - ringR);
+                    float a = Mathf.Clamp01((halfThick + 0.75f - dist) / 1.25f);
+                    px[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            return FinishIconSprite(px, size);
+        }
     }
 }
