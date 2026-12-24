@@ -156,7 +156,7 @@ namespace Schloss
                     if (delta.magnitude > 16f) _dragMoved = true;
                     if (_dragMoved)
                     {
-                        _targetAzimuth = _startAz - delta.x * 0.0085f;
+                        _targetAzimuth = _startAz + delta.x * 0.0085f;
                         _targetPolar = Mathf.Clamp(_startPol - delta.y * 0.0052f, 0.50f, 1.06f);
                     }
                 }
@@ -199,7 +199,7 @@ namespace Schloss
                 if (delta.magnitude > 12f) _dragMoved = true;
                 if (_dragMoved)
                 {
-                    _targetAzimuth = _startAz - delta.x * 0.0085f;
+                    _targetAzimuth = _startAz + delta.x * 0.0085f;
                     _targetPolar = Mathf.Clamp(_startPol - delta.y * 0.0052f, 0.50f, 1.06f);
                 }
             }

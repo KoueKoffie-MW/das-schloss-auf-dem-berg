@@ -121,9 +121,56 @@ namespace Schloss.Editor
             });
         }
 
+        public static void ConfigureModels()
+        {
+            const string texDir = "Assets/Resources/Models/Textures";
+            if (Directory.Exists(texDir))
+            {
+                foreach (var file in Directory.GetFiles(texDir, "*.png"))
+                {
+                    string assetPath = file.Replace('\\', '/');
+                    var imp = AssetImporter.GetAtPath(assetPath) as TextureImporter;
+                    if (imp == null) continue;
+                    bool changed = false;
+                    if (imp.textureType != TextureImporterType.Default) { imp.textureType = TextureImporterType.Default; changed = true; }
+                    if (imp.alphaIsTransparency != true) { imp.alphaIsTransparency = true; changed = true; }
+                    if (imp.mipmapEnabled) { imp.mipmapEnabled = false; changed = true; }
+                    if (imp.wrapMode != TextureWrapMode.Repeat) { imp.wrapMode = TextureWrapMode.Repeat; changed = true; }
+                    if (imp.maxTextureSize != 512) { imp.maxTextureSize = 512; changed = true; }
+                    if (changed) imp.SaveAndReimport();
+                }
+            }
+
+            const string modelsDir = "Assets/Resources/Models";
+            if (Directory.Exists(modelsDir))
+            {
+                foreach (var file in Directory.GetFiles(modelsDir, "*.fbx"))
+                {
+                    string assetPath = file.Replace('\\', '/');
+                    var imp = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+                    if (imp == null) continue;
+                    bool changed = false;
+                    if (imp.materialImportMode != ModelImporterMaterialImportMode.ImportViaMaterialDescription)
+                    {
+                        imp.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+                        changed = true;
+                    }
+                    if (imp.materialLocation != ModelImporterMaterialLocation.InPrefab)
+                    {
+                        imp.materialLocation = ModelImporterMaterialLocation.InPrefab;
+                        changed = true;
+                    }
+                    if (imp.importAnimation) { imp.importAnimation = false; changed = true; }
+                    if (imp.meshCompression != ModelImporterMeshCompression.Medium) { imp.meshCompression = ModelImporterMeshCompression.Medium; changed = true; }
+                    if (changed) imp.SaveAndReimport();
+                }
+            }
+        }
+
         public static void SetupProjectAndBuildScene()
         {
             ConfigureTextures();
+            ConfigureModels();
 
             // Android Landscape-Locked Player Settings
             PlayerSettings.companyName = "JanseVanRensburg";
@@ -288,6 +335,40 @@ namespace Schloss.Editor
             Debug.Log("[SchlossSceneBuilder] SetupProjectAndBuildScene complete.");
         }
 
+        private static void RenderToPng(Camera cam, int w, int h, string outPath)
+        {
+            var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32);
+            var prevTarget = cam.targetTexture;
+            var prevActive = RenderTexture.active;
+            try
+            {
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                tex.Apply();
+                File.WriteAllBytes(outPath, tex.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+            finally
+            {
+                cam.targetTexture = prevTarget;
+                RenderTexture.active = prevActive;
+                UnityEngine.Object.DestroyImmediate(rt);
+            }
+        }
+
+        private static void FrameOrbit(Camera cam, float az, float pol, float dist, float targetY)
+        {
+            cam.transform.position = new Vector3(
+                Mathf.Sin(pol) * Mathf.Sin(az) * dist,
+                Mathf.Cos(pol) * dist + targetY,
+                Mathf.Sin(pol) * Mathf.Cos(az) * dist
+            );
+            cam.transform.LookAt(new Vector3(0f, targetY, 0f));
+        }
+
         public static void VerifySceneRender()
         {
             const string scenePath = "Assets/Scenes/Main.unity";
@@ -306,42 +387,42 @@ namespace Schloss.Editor
             var cam = Camera.main;
             if (cam == null) throw new Exception("VerifySceneRender FAIL: Main Camera missing");
 
-            float az = Mathf.PI * 0.25f;
-            float pol = 0.90f;
-            float dist = 16.5f;
-            float targetY = 1.55f;
-            cam.transform.position = new Vector3(
-                Mathf.Sin(pol) * Mathf.Sin(az) * dist,
-                Mathf.Cos(pol) * dist + targetY,
-                Mathf.Sin(pol) * Mathf.Cos(az) * dist
-            );
-            cam.transform.LookAt(new Vector3(0f, targetY, 0f));
-
+            if (!Directory.Exists("Builds")) Directory.CreateDirectory("Builds");
             const int w = 1280;
             const int h = 720;
-            var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32);
-            var prevTarget = cam.targetTexture;
-            var prevActive = RenderTexture.active;
+
             try
             {
-                cam.targetTexture = rt;
-                cam.Render();
-                RenderTexture.active = rt;
-                var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
-                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
-                tex.Apply();
+                // 1. Island 1 - Rose Fountain (starter outfit)
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewFaceCharactersFront();
+                FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 16.5f, 1.55f);
+                RenderToPng(cam, w, h, "Builds/verify_island1_rose_fountain.png");
 
-                if (!Directory.Exists("Builds")) Directory.CreateDirectory("Builds");
-                string outPath = "Builds/verify_diorama_preview.png";
-                File.WriteAllBytes(outPath, tex.EncodeToPNG());
-                UnityEngine.Object.DestroyImmediate(tex);
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, chestsTotal={snap.chestsTotal}, preview={Path.GetFullPath(outPath)}");
+                // 2. Tight close-up of 3D Ansunet & 3D Hobbi
+                Vector3 aPos = ctrl.GetAnsunetWorldPosition();
+                Vector3 hPos = ctrl.GetHobbiWorldPosition();
+                Vector3 mid = (aPos + hPos) * 0.5f + Vector3.up * 0.68f;
+                cam.transform.position = mid + new Vector3(0.55f, 0.38f, 3.0f);
+                cam.transform.LookAt(mid);
+                RenderToPng(cam, w, h, "Builds/verify_closeup_ansunet_hobbi.png");
+
+                // 3. Island 2 - Rainbow Elevator
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RainbowElevator, OutfitId.unicorn_gown);
+                ctrl.PreviewFaceCharactersFront();
+                FrameOrbit(cam, Mathf.PI * 0.22f, 0.88f, 18.8f, 2.0f);
+                RenderToPng(cam, w, h, "Builds/verify_island2_rainbow_elevator.png");
+
+                // 4. Island 3 - Castle Tower (crown gown)
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.CastleTower, OutfitId.crown_gown);
+                ctrl.PreviewFaceCharactersFront();
+                FrameOrbit(cam, Mathf.PI * 0.20f, 0.88f, 20.5f, 2.45f);
+                RenderToPng(cam, w, h, "Builds/verify_island3_castle_tower.png");
+
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, 4 PNGs written to Builds/.");
             }
             finally
             {
-                cam.targetTexture = prevTarget;
-                RenderTexture.active = prevActive;
-                UnityEngine.Object.DestroyImmediate(rt);
                 // Reopen a clean empty scene without saving Main.unity so runtime objects never pollute the scene asset.
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             }

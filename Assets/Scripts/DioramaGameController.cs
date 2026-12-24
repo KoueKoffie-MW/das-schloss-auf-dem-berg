@@ -55,6 +55,8 @@ namespace Schloss
         private readonly Dictionary<TileKind, Material> _tileMats = new Dictionary<TileKind, Material>();
         private readonly Dictionary<string, Texture2D> _spriteTexCache = new Dictionary<string, Texture2D>();
         private readonly Dictionary<string, Texture2D> _walkTexCache = new Dictionary<string, Texture2D>();
+        private readonly Dictionary<string, GameObject> _modelPrefabCache = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, Texture2D> _modelTexCache = new Dictionary<string, Texture2D>();
         private Material _cliffMat;
         private Material _cliffAccentMat;
         private Material _plinthMat;
@@ -79,9 +81,9 @@ namespace Schloss
         private class SlideRt { public SlideBlockData def; public GameObject go; public float t, targetT; public Renderer glow; public float hintTimer; }
         private class ElevRt  { public ElevatorData def; public GameObject platform; public Transform wheelHub; public float t, targetT, spinTimer, hintTimer; }
         private class BridgeRt { public BridgeData def; public List<GameObject> slats = new List<GameObject>(); public Transform wheelHub; public float t, targetT, spinTimer, hintTimer; }
-        private class ChestRt { public ChestData def; public GameObject go; public Renderer spriteRend; public GameObject halo; public GameObject crown; public float crownBaseY; }
-        private class CreatureRt { public CreatureData def; public Transform spriteTr; public float baseY, phase, reactTimer; }
-        private class PropRt { public PropData def; public Transform tr; public float shakeTimer; }
+        private class ChestRt { public ChestData def; public GameObject go; public Transform lidTr; public Quaternion lidBaseRot = Quaternion.identity; public float lidAngle, targetLidAngle; public GameObject halo; public GameObject crown; public float crownBaseY; }
+        private class CreatureRt { public CreatureData def; public Transform visualTr; public Transform wingL, wingR, tail; public Quaternion wingLBase, wingRBase, tailBase; public float baseY, phase, reactTimer; }
+        private class PropRt { public PropData def; public Transform tr; public Transform swingSeat; public Quaternion seatBaseRot = Quaternion.identity; public float shakeTimer; }
         private class BubbleRt { public Transform tr; public float x, y, z, speedY, phase; }
         private class DropRt { public Transform tr; public float bx, bz, topY, botY, t, speed, off; public RampDir face; }
         private class ParticleRt { public Transform tr; public Renderer rend; public Vector3 vel; public float age, life, baseScale, gravity, spin; public Color color; }
@@ -112,11 +114,13 @@ namespace Schloss
         private bool _fairyActive;
         private float _fairyTimer;
 
-        // Characters (2.5D upright cylindrical billboards)
+        // Characters (Full 3D articulated toybox models wrapped in VisualPivot to preserve FBX import orientation!)
         private GameObject _playerGroup;
-        private GameObject _playerQuad;
-        private Material _playerMat;
-        private string _lastPlayerKey = "";
+        private Transform _playerVisual;
+        private Transform _pTorso, _pHead, _pArmL, _pArmR, _pLegL, _pLegR, _pPantL, _pPantR;
+        private Vector3 _pTorsoBasePos;
+        private Quaternion _pArmLBase, _pArmRBase, _pLegLBase, _pLegRBase;
+        private readonly Dictionary<OutfitId, GameObject> _outfitGroups = new Dictionary<OutfitId, GameObject>();
         private float _px, _pz, _pElev = 1f, _pDirX, _pDirZ = 1f, _walkPhase, _twirlTimer;
         private bool _pMoving;
         private readonly List<Vector2Int> _path = new List<Vector2Int>();
@@ -125,9 +129,9 @@ namespace Schloss
         private HitInfo? _pendingAction;
 
         private GameObject _hobbiGroup;
-        private GameObject _hobbiQuad;
-        private Material _hobbiMat;
-        private string _lastHobbiKey = "";
+        private Transform _hobbiVisual;
+        private Transform _hBody, _hEarL, _hEarR, _hTail;
+        private Quaternion _hEarLBase, _hEarRBase, _hTailBase;
         private float _hx, _hz, _hElev = 1f, _hDirX, _hDirZ = 1f, _hopPhase, _hobbiHappyTimer;
 
         private int _bubbleStreak;
@@ -433,31 +437,183 @@ namespace Schloss
             }
         }
 
+        private GameObject LoadModelPrefab(string name)
+        {
+            if (_modelPrefabCache.TryGetValue(name, out var cached)) return cached;
+            var loaded = Resources.Load<GameObject>("Models/" + name);
+            _modelPrefabCache[name] = loaded;
+            return loaded;
+        }
+
+        private Texture2D LoadModelTex(string name)
+        {
+            if (_modelTexCache.TryGetValue(name, out var cached)) return cached;
+            var loaded = Resources.Load<Texture2D>("Models/Textures/" + name);
+            _modelTexCache[name] = loaded;
+            return loaded;
+        }
+
+        private void NormalizeModelMaterials(GameObject root)
+        {
+            if (root == null) return;
+            foreach (var rend in root.GetComponentsInChildren<Renderer>(true))
+            {
+                var srcMats = rend.sharedMaterials;
+                var newMats = new Material[srcMats.Length];
+                for (int i = 0; i < srcMats.Length; i++)
+                {
+                    var sm = srcMats[i];
+                    if (sm == null) continue;
+                    string mName = sm.name.Replace(" (Instance)", "");
+                    bool hasEmissive = false;
+                    Color emCol = Color.black;
+                    if (sm.HasProperty("_EmissionColor"))
+                    {
+                        emCol = sm.GetColor("_EmissionColor");
+                        if (emCol.r + emCol.g + emCol.b > 0.08f) hasEmissive = true;
+                    }
+
+                    Color baseCol = Palette.PureWhite;
+                    if (sm.HasProperty("_BaseColor")) baseCol = sm.GetColor("_BaseColor");
+                    else if (sm.HasProperty("_Color")) baseCol = sm.GetColor("_Color");
+
+                    Texture tex = null;
+                    if (mName.StartsWith("MatTex_"))
+                    {
+                        string texKey = mName.Substring("MatTex_".Length);
+                        tex = LoadModelTex(texKey);
+                        baseCol = Palette.PureWhite;
+                    }
+                    if (tex == null)
+                    {
+                        if (sm.HasProperty("_BaseMap")) tex = sm.GetTexture("_BaseMap");
+                        if (tex == null) tex = sm.mainTexture;
+                    }
+
+                    var mat = CloneLit(hasEmissive ? _baseLitEmissiveMat : _baseLitMat, baseCol, 0.36f, hasEmissive ? emCol : (Color?)null, hasEmissive ? 1.0f : 0f);
+                    mat.name = "Norm3D_" + mName;
+                    if (tex != null)
+                    {
+                        if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", tex);
+                        mat.mainTexture = tex;
+                    }
+                    newMats[i] = mat;
+                }
+                rend.sharedMaterials = newMats;
+            }
+        }
+
+        private static Transform FindChildDeep(Transform parent, string targetName)
+        {
+            if (parent == null) return null;
+            if (parent.name == targetName) return parent;
+            for (int i = 0; i < parent.childCount; i++)
+            {
+                var found = FindChildDeep(parent.GetChild(i), targetName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private void ApplyAnsunetOutfit(OutfitId outfit)
+        {
+            foreach (var kv in _outfitGroups)
+                if (kv.Value != null) kv.Value.SetActive(kv.Key == outfit);
+            bool isStarter = outfit == OutfitId.starter;
+            if (_pPantL != null) _pPantL.gameObject.SetActive(isStarter);
+            if (_pPantR != null) _pPantR.gameObject.SetActive(isStarter);
+        }
+
+        public Vector3 GetAnsunetWorldPosition() => _playerGroup != null ? _playerGroup.transform.position : Vector3.zero;
+        public Vector3 GetHobbiWorldPosition() => _hobbiGroup != null ? _hobbiGroup.transform.position : Vector3.zero;
+
+        public void PreviewSetDioramaAndOutfit(DioramaId id, OutfitId outfit)
+        {
+            _currentId = id;
+            _equippedOutfit = outfit;
+            BuildDiorama(id);
+            ApplyAnsunetOutfit(outfit);
+            ApplyTimeOfDay(false);
+            UpdateCharacters(0f);
+        }
+
+        public void PreviewFaceCharactersFront()
+        {
+            _pDirX = 0.25f; _pDirZ = 0.96f;
+            _hDirX = 0.15f; _hDirZ = 0.98f;
+            if (_playerVisual != null) _playerVisual.localRotation = Quaternion.LookRotation(new Vector3(_pDirX, 0f, _pDirZ).normalized, Vector3.up);
+            if (_hobbiVisual != null) _hobbiVisual.localRotation = Quaternion.LookRotation(new Vector3(_hDirX, 0f, _hDirZ).normalized, Vector3.up);
+        }
+
         private void BuildCharacters()
         {
             _playerGroup = new GameObject("Ansunet");
             _playerGroup.transform.SetParent(_islandRoot, false);
-            _playerMat = MakeCutoutSpriteMaterial(LoadWalkTex("starter_s"), true);
-            _playerQuad = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            _playerQuad.transform.SetParent(_playerGroup.transform, false);
-            _playerQuad.transform.localPosition = new Vector3(0f, 0.80f, 0f);
-            _playerQuad.transform.localScale = new Vector3(1.56f, 1.66f, 1f);
-            _playerQuad.GetComponent<Renderer>().sharedMaterial = _playerMat;
-            var pHp = _playerQuad.AddComponent<HitProxy>();
-            pHp.info = new HitInfo { kind = HitKind.Ansunet };
+            var pCol = _playerGroup.AddComponent<CapsuleCollider>();
+            pCol.center = new Vector3(0f, 0.72f, 0f);
+            pCol.radius = 0.42f;
+            pCol.height = 1.44f;
+            _playerGroup.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Ansunet };
             AddContactShadow(_playerGroup.transform, 0.96f);
+
+            var ansPrefab = LoadModelPrefab("ansunet_3d");
+            if (ansPrefab != null)
+            {
+                var pivot = new GameObject("AnsunetPivot");
+                pivot.transform.SetParent(_playerGroup.transform, false);
+                var inst = Instantiate(ansPrefab, pivot.transform, false);
+                inst.name = "Ansunet3DVisual";
+                inst.transform.localScale = inst.transform.localScale * 0.95f;
+                NormalizeModelMaterials(inst);
+                _playerVisual = pivot.transform;
+                _pTorso = FindChildDeep(inst.transform, "Torso");
+                _pHead  = FindChildDeep(inst.transform, "Head");
+                _pArmL  = FindChildDeep(inst.transform, "ArmL");
+                _pArmR  = FindChildDeep(inst.transform, "ArmR");
+                _pLegL  = FindChildDeep(inst.transform, "LegL");
+                _pLegR  = FindChildDeep(inst.transform, "LegR");
+                _pPantL = FindChildDeep(inst.transform, "PantL");
+                _pPantR = FindChildDeep(inst.transform, "PantR");
+                if (_pTorso != null) _pTorsoBasePos = _pTorso.localPosition;
+                if (_pArmL != null) _pArmLBase = _pArmL.localRotation;
+                if (_pArmR != null) _pArmRBase = _pArmR.localRotation;
+                if (_pLegL != null) _pLegLBase = _pLegL.localRotation;
+                if (_pLegR != null) _pLegRBase = _pLegR.localRotation;
+                _outfitGroups.Clear();
+                foreach (OutfitId oid in DioramaLevels.AllOutfits)
+                {
+                    var grp = FindChildDeep(inst.transform, "Outfit_" + oid);
+                    if (grp != null) _outfitGroups[oid] = grp.gameObject;
+                }
+                ApplyAnsunetOutfit(_equippedOutfit);
+            }
 
             _hobbiGroup = new GameObject("Hobbi");
             _hobbiGroup.transform.SetParent(_islandRoot, false);
-            _hobbiMat = MakeCutoutSpriteMaterial(LoadWalkTex("hobbi_s"), true);
-            _hobbiQuad = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            _hobbiQuad.transform.SetParent(_hobbiGroup.transform, false);
-            _hobbiQuad.transform.localPosition = new Vector3(0f, 0.48f, 0f);
-            _hobbiQuad.transform.localScale = new Vector3(0.96f, 1.0f, 1f);
-            _hobbiQuad.GetComponent<Renderer>().sharedMaterial = _hobbiMat;
-            var hHp = _hobbiQuad.AddComponent<HitProxy>();
-            hHp.info = new HitInfo { kind = HitKind.Hobbi };
+            var hCol = _hobbiGroup.AddComponent<SphereCollider>();
+            hCol.center = new Vector3(0f, 0.36f, 0f);
+            hCol.radius = 0.40f;
+            _hobbiGroup.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Hobbi };
             AddContactShadow(_hobbiGroup.transform, 0.62f);
+
+            var hobPrefab = LoadModelPrefab("hobbi_3d");
+            if (hobPrefab != null)
+            {
+                var pivot = new GameObject("HobbiPivot");
+                pivot.transform.SetParent(_hobbiGroup.transform, false);
+                var inst = Instantiate(hobPrefab, pivot.transform, false);
+                inst.name = "Hobbi3DVisual";
+                inst.transform.localScale = inst.transform.localScale * 0.88f;
+                NormalizeModelMaterials(inst);
+                _hobbiVisual = pivot.transform;
+                _hBody = FindChildDeep(inst.transform, "Body");
+                _hEarL = FindChildDeep(inst.transform, "EarL");
+                _hEarR = FindChildDeep(inst.transform, "EarR");
+                _hTail = FindChildDeep(inst.transform, "Tail");
+                if (_hEarL != null) _hEarLBase = _hEarL.localRotation;
+                if (_hEarR != null) _hEarRBase = _hEarR.localRotation;
+                if (_hTail != null) _hTailBase = _hTail.localRotation;
+            }
         }
 
         private void AddContactShadow(Transform parent, float size)
@@ -562,6 +718,7 @@ namespace Schloss
         {
             if (!_unlockedOutfits.Contains(id) && !_freeRoam) return;
             _equippedOutfit = id;
+            ApplyAnsunetOutfit(id);
             TriggerTwirl(true);
             _audio.PlayChime("dress");
             _audio.PlayRandomVoice(new[] { "dress_twirl", "twirl_2" }, true);
@@ -1031,21 +1188,51 @@ namespace Schloss
 
         private void BuildRose(RoseData r)
         {
-            var go = MakeBillboardSprite("Rose_" + r.id, LoadSpriteTex("rose_collectible"), 0.78f, 0.78f);
-            go.transform.SetParent(_worldRoot, false);
-            go.transform.localPosition = GridToWorld(r.x, r.z, r.elev) + Vector3.up * 0.48f;
-            go.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Rose, id = r.id, x = r.x, z = r.z };
-            _roses[r.id] = go;
+            var g = new GameObject("Rose_" + r.id);
+            g.transform.SetParent(_worldRoot, false);
+            g.transform.localPosition = GridToWorld(r.x, r.z, r.elev) + Vector3.up * 0.14f;
+            var col = g.AddComponent<SphereCollider>();
+            col.center = new Vector3(0f, 0.30f, 0f);
+            col.radius = 0.38f;
+            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Rose, id = r.id, x = r.x, z = r.z };
+
+            var prefab = LoadModelPrefab("rose_3d");
+            if (prefab != null)
+            {
+                var inst = Instantiate(prefab, g.transform, false);
+                inst.transform.localScale = Vector3.one * 0.92f;
+                NormalizeModelMaterials(inst);
+            }
+            _roses[r.id] = g;
         }
 
         private void BuildChest(ChestData c)
         {
-            float s = c.isCrownFinale ? 1.18f : 0.96f;
-            var go = MakeBillboardSprite("Chest_" + c.id, LoadSpriteTex(c.opened ? "chest_open" : "chest_closed"), s, s);
-            go.transform.SetParent(_worldRoot, false);
+            float s = c.isCrownFinale ? 1.22f : 1.0f;
+            var g = new GameObject("Chest_" + c.id);
+            g.transform.SetParent(_worldRoot, false);
             Vector3 wp = GridToWorld(c.x, c.z, c.elev);
-            go.transform.localPosition = wp + Vector3.up * (s * 0.46f);
-            go.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Chest, id = c.id, x = c.x, z = c.z };
+            g.transform.localPosition = wp;
+            var col = g.AddComponent<BoxCollider>();
+            col.center = new Vector3(0f, 0.36f * s, 0f);
+            col.size = new Vector3(0.84f * s, 0.72f * s, 0.62f * s);
+            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Chest, id = c.id, x = c.x, z = c.z };
+
+            Transform lidTr = null;
+            Quaternion lidBaseRot = Quaternion.identity;
+            var prefab = LoadModelPrefab("chest_3d");
+            if (prefab != null)
+            {
+                var inst = Instantiate(prefab, g.transform, false);
+                inst.transform.localScale = inst.transform.localScale * s;
+                NormalizeModelMaterials(inst);
+                lidTr = FindChildDeep(inst.transform, "Lid");
+                if (lidTr != null)
+                {
+                    lidBaseRot = lidTr.localRotation;
+                    if (c.opened) lidTr.localRotation = lidBaseRot * Quaternion.Euler(-105f, 0f, 0f);
+                }
+            }
 
             GameObject halo = null, crown = null;
             if (!c.opened)
@@ -1054,7 +1241,7 @@ namespace Schloss
                 SafeDestroy(halo.GetComponent<Collider>());
                 halo.transform.SetParent(_worldRoot, false);
                 halo.transform.localPosition = wp + Vector3.up * 0.03f;
-                halo.transform.localScale = new Vector3(0.86f, 0.015f, 0.86f);
+                halo.transform.localScale = new Vector3(0.92f, 0.015f, 0.92f);
                 halo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, c.isCrownFinale ? Palette.GoldAccent : Palette.FlowerPink, 0.55f);
 
                 if (c.isCrownFinale)
@@ -1066,7 +1253,8 @@ namespace Schloss
                     crown.GetComponent<Renderer>().sharedMaterial = _goldMat;
                 }
             }
-            _chests[c.id] = new ChestRt { def = c, go = go, spriteRend = go.GetComponent<Renderer>(), halo = halo, crown = crown, crownBaseY = wp.y + 1.48f };
+            float startAng = c.opened ? -105f : 0f;
+            _chests[c.id] = new ChestRt { def = c, go = g, lidTr = lidTr, lidBaseRot = lidBaseRot, lidAngle = startAng, targetLidAngle = startAng, halo = halo, crown = crown, crownBaseY = wp.y + 1.48f };
         }
 
         private void BuildCreature(CreatureData cr)
@@ -1075,13 +1263,36 @@ namespace Schloss
             g.transform.SetParent(_worldRoot, false);
             g.transform.localPosition = GridToWorld(cr.x, cr.z, cr.elev);
             AddContactShadow(g.transform, 0.65f * cr.scale);
-            float h = 1.05f * cr.scale;
-            var sp = MakeBillboardSprite("Sprite", LoadSpriteTex(cr.sprite), h, h);
-            sp.transform.SetParent(g.transform, false);
-            float baseY = cr.isFairy ? h * 0.72f : h * 0.46f;
-            sp.transform.localPosition = new Vector3(0f, baseY, 0f);
-            sp.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Creature, id = cr.id, x = Mathf.RoundToInt(cr.x), z = Mathf.RoundToInt(cr.z), voiceKey = cr.voiceKey };
-            _creatures[cr.id] = new CreatureRt { def = cr, spriteTr = sp.transform, baseY = baseY, phase = UnityEngine.Random.Range(0f, 6.28f) };
+
+            var col = g.AddComponent<SphereCollider>();
+            col.center = new Vector3(0f, 0.45f * cr.scale, 0f);
+            col.radius = 0.48f * cr.scale;
+            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Creature, id = cr.id, x = Mathf.RoundToInt(cr.x), z = Mathf.RoundToInt(cr.z), voiceKey = cr.voiceKey };
+
+            Transform visualTr = g.transform;
+            Transform wingL = null, wingR = null, tail = null;
+            Quaternion wingLBase = Quaternion.identity, wingRBase = Quaternion.identity, tailBase = Quaternion.identity;
+            float baseY = cr.isFairy ? 0.55f : 0f;
+
+            var prefab = LoadModelPrefab("creature_" + cr.sprite);
+            if (prefab != null)
+            {
+                var pivot = new GameObject("CreaturePivot");
+                pivot.transform.SetParent(g.transform, false);
+                pivot.transform.localPosition = new Vector3(0f, baseY, 0f);
+                pivot.transform.localRotation = Quaternion.Euler(0f, 25f, 0f);
+                var inst = Instantiate(prefab, pivot.transform, false);
+                inst.transform.localScale = inst.transform.localScale * cr.scale;
+                NormalizeModelMaterials(inst);
+                visualTr = pivot.transform;
+                wingL = FindChildDeep(inst.transform, "WingL");
+                wingR = FindChildDeep(inst.transform, "WingR");
+                tail  = FindChildDeep(inst.transform, "Tail");
+                if (wingL != null) wingLBase = wingL.localRotation;
+                if (wingR != null) wingRBase = wingR.localRotation;
+                if (tail != null) tailBase = tail.localRotation;
+            }
+            _creatures[cr.id] = new CreatureRt { def = cr, visualTr = visualTr, wingL = wingL, wingR = wingR, tail = tail, wingLBase = wingLBase, wingRBase = wingRBase, tailBase = tailBase, baseY = baseY, phase = UnityEngine.Random.Range(0f, 6.28f) };
         }
 
         private void BuildProp(PropData p)
@@ -1090,20 +1301,36 @@ namespace Schloss
             g.transform.SetParent(_worldRoot, false);
             Vector3 wp = GridToWorld(p.x, p.z, p.elev);
             g.transform.localPosition = wp;
-            float baseH = p.kind == "magic_rainbow_arc" ? 2.2f : p.kind.StartsWith("tree_") ? 1.95f : p.kind == "decor_fountain" ? 1.35f : 1.25f;
-            float h = baseH * p.scale;
-            float aspect = p.kind == "magic_rainbow_arc" ? 1.8f : p.kind == "decor_rose_arch" ? 1.15f : 1.0f;
-            var sp = MakeBillboardSprite("PropSp", LoadSpriteTex(p.kind), h * aspect, h);
-            sp.transform.SetParent(g.transform, false);
-            sp.transform.localPosition = new Vector3(0f, h * 0.46f, 0f);
-            sp.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Prop, id = p.id, propKind = p.kind, x = Mathf.RoundToInt(p.x), z = Mathf.RoundToInt(p.z), elev = p.elev };
-            _props[p.id] = new PropRt { def = p, tr = g.transform };
+
+            var col = g.AddComponent<CapsuleCollider>();
+            col.center = new Vector3(0f, 0.65f * p.scale, 0f);
+            col.radius = 0.45f * p.scale;
+            col.height = 1.3f * p.scale;
+            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Prop, id = p.id, propKind = p.kind, x = Mathf.RoundToInt(p.x), z = Mathf.RoundToInt(p.z), elev = p.elev };
+
+            Transform swingSeat = null;
+            Quaternion seatBaseRot = Quaternion.identity;
+            var prefab = LoadModelPrefab("prop_" + p.kind);
+            if (prefab != null)
+            {
+                var pivot = new GameObject("PropPivot");
+                pivot.transform.SetParent(g.transform, false);
+                var inst = Instantiate(prefab, pivot.transform, false);
+                inst.transform.localScale = inst.transform.localScale * p.scale;
+                NormalizeModelMaterials(inst);
+                if (p.kind == "magic_swing")
+                {
+                    swingSeat = FindChildDeep(inst.transform, "Seat");
+                    if (swingSeat != null) seatBaseRot = swingSeat.localRotation;
+                }
+            }
+            _props[p.id] = new PropRt { def = p, tr = g.transform, swingSeat = swingSeat, seatBaseRot = seatBaseRot };
 
             if (p.kind == "decor_lantern")
             {
                 var lGo = new GameObject("LanternLight");
                 lGo.transform.SetParent(g.transform, false);
-                lGo.transform.localPosition = new Vector3(0f, 0.85f, 0f);
+                lGo.transform.localPosition = new Vector3(0.24f * p.scale, 0.85f * p.scale, 0f);
                 var light = lGo.AddComponent<Light>();
                 light.type = LightType.Point;
                 light.color = Palette.WandLight;
@@ -1550,7 +1777,7 @@ namespace Schloss
                         if (_creatures.TryGetValue(info.id, out var crt))
                         {
                             crt.reactTimer = 1.25f;
-                            SpawnBurst(crt.spriteTr.position + Vector3.up * 0.3f, 12, Palette.ParticleHearts);
+                            SpawnBurst(crt.visualTr.position + Vector3.up * 0.5f, 12, Palette.ParticleHearts);
                             _audio.PlayChime(crt.def.isUnicorn ? "bridge" : "hop");
                             _audio.PlayVoice(crt.def.voiceKey, true);
                             if (crt.def.isFairy) SummonFairyHint();
@@ -1757,8 +1984,7 @@ namespace Schloss
 
             if (_chests.TryGetValue(id, out var rt))
             {
-                var tex = LoadSpriteTex("chest_open");
-                if (tex != null) rt.spriteRend.sharedMaterial.SetTexture("_BaseMap", tex);
+                rt.targetLidAngle = -105f;
                 if (rt.halo != null) { SafeDestroy(rt.halo); rt.halo = null; }
                 if (rt.crown != null) { SafeDestroy(rt.crown); rt.crown = null; }
             }
@@ -1774,6 +2000,7 @@ namespace Schloss
             {
                 bool isNew = _unlockedOutfits.Add(c.outfitId.Value);
                 _equippedOutfit = c.outfitId.Value;
+                ApplyAnsunetOutfit(_equippedOutfit);
                 _audio.PlayChime("dress");
                 _audio.PlayVoice("dress_found", true);
                 if (isNew) OnOutfitUnlocked?.Invoke(c.outfitId.Value);
@@ -1929,16 +2156,20 @@ namespace Schloss
                 var r = _data.roses.Find(x => x.id == kv.Key);
                 if (r != null)
                 {
-                    kv.Value.transform.localPosition = GridToWorld(r.x, r.z, r.elev) + Vector3.up * (0.48f + Mathf.Sin(tNow * 3f + r.x) * 0.08f);
-                    FaceCameraY(kv.Value.transform);
+                    kv.Value.transform.localPosition = GridToWorld(r.x, r.z, r.elev) + Vector3.up * (0.14f + Mathf.Sin(tNow * 3f + r.x) * 0.07f);
+                    kv.Value.transform.Rotate(0f, 65f * dt, 0f);
                 }
             }
             foreach (var rt in _chests.Values)
             {
-                FaceCameraY(rt.go.transform);
+                if (rt.lidTr != null && Mathf.Abs(rt.lidAngle - rt.targetLidAngle) > 0.2f)
+                {
+                    rt.lidAngle = Mathf.Lerp(rt.lidAngle, rt.targetLidAngle, Mathf.Clamp01(dt * 8f));
+                    rt.lidTr.localRotation = rt.lidBaseRot * Quaternion.Euler(rt.lidAngle, 0f, 0f);
+                }
                 if (rt.halo != null)
                 {
-                    float s = 0.84f + Mathf.Sin(tNow * 3.2f) * 0.11f;
+                    float s = 0.86f + Mathf.Sin(tNow * 3.2f) * 0.11f;
                     rt.halo.transform.localScale = new Vector3(s, 0.015f, s);
                 }
                 if (rt.crown != null)
@@ -1952,12 +2183,16 @@ namespace Schloss
             {
                 float hop = cr.reactTimer > 0f ? Mathf.Abs(Mathf.Sin(cr.reactTimer * 14f)) * 0.30f : 0f;
                 if (cr.reactTimer > 0f) cr.reactTimer -= dt;
-                cr.spriteTr.localPosition = new Vector3(0f, cr.baseY + Mathf.Sin(tNow * 2.4f + cr.phase) * 0.06f + hop, 0f);
-                FaceCameraY(cr.spriteTr);
+                float bob = cr.def.isFairy ? Mathf.Sin(tNow * 2.8f + cr.phase) * 0.11f : 0f;
+                cr.visualTr.localPosition = new Vector3(0f, cr.baseY + bob + hop, 0f);
+                if (cr.wingL != null) cr.wingL.localRotation = cr.wingLBase * Quaternion.Euler(0f, Mathf.Sin(tNow * 16f + cr.phase) * 28f, 0f);
+                if (cr.wingR != null) cr.wingR.localRotation = cr.wingRBase * Quaternion.Euler(0f, -Mathf.Sin(tNow * 16f + cr.phase) * 28f, 0f);
+                if (cr.tail != null) cr.tail.localRotation = cr.tailBase * Quaternion.Euler(0f, Mathf.Sin(tNow * 5f + cr.phase) * 18f, 0f);
             }
             foreach (var prt in _props.Values)
             {
-                FaceCameraY(prt.tr.GetChild(0));
+                if (prt.swingSeat != null)
+                    prt.swingSeat.localRotation = prt.seatBaseRot * Quaternion.Euler(Mathf.Sin(tNow * 2.1f) * 16f, 0f, 0f);
                 if (prt.shakeTimer > 0f)
                 {
                     prt.shakeTimer -= dt;
@@ -2090,21 +2325,28 @@ namespace Schloss
 
             Vector3 pwp = GridToWorld(_px, _pz, _pElev);
             _playerGroup.transform.localPosition = pwp;
-            _playerQuad.transform.localPosition = new Vector3(0f, 0.80f + jump, 0f);
-            FaceCameraY(_playerQuad.transform);
             _wandLight.transform.localPosition = pwp + Vector3.up * 1.35f;
 
-            string[] twirlOrder = { "se", "s", "sw", "w", "nw", "n", "ne", "e" };
-            string pDir = twirlProg > 0f ? twirlOrder[Mathf.FloorToInt(twirlProg * 8f) % 8] : PickCamDir8(_pDirX, _pDirZ);
-            string pKey = _equippedOutfit + "_" + pDir;
-            if (_lastPlayerKey != pKey)
+            if (_playerVisual != null)
             {
-                var tex = LoadWalkTex(pKey);
-                if (tex != null) _playerMat.SetTexture("_BaseMap", tex);
-                _lastPlayerKey = pKey;
+                _playerVisual.localPosition = new Vector3(0f, jump, 0f);
+                Vector3 pFwd = new Vector3(_pDirX, 0f, _pDirZ);
+                if (pFwd.sqrMagnitude > 0.001f)
+                {
+                    Quaternion desired = Quaternion.LookRotation(pFwd.normalized, Vector3.up);
+                    if (twirlProg > 0f)
+                        _playerVisual.localRotation = desired * Quaternion.Euler(0f, twirlProg * 720f, 0f);
+                    else
+                        _playerVisual.localRotation = Quaternion.Slerp(_playerVisual.localRotation, desired, Mathf.Clamp01(dt * 12f));
+                }
+                float swing = _pMoving ? Mathf.Sin(_walkPhase) * 34f : 0f;
+                float armSwing = twirlProg > 0f ? -75f : -swing * 0.8f;
+                if (_pLegL != null) _pLegL.localRotation = _pLegLBase * Quaternion.Euler(swing, 0f, 0f);
+                if (_pLegR != null) _pLegR.localRotation = _pLegRBase * Quaternion.Euler(-swing, 0f, 0f);
+                if (_pArmL != null) _pArmL.localRotation = _pArmLBase * Quaternion.Euler(armSwing, 0f, twirlProg > 0f ? 28f : 0f);
+                if (_pArmR != null) _pArmR.localRotation = _pArmRBase * Quaternion.Euler(twirlProg > 0f ? -75f : swing * 0.8f, 0f, twirlProg > 0f ? -28f : 0f);
+                if (_pTorso != null) _pTorso.localPosition = _pTorsoBasePos + new Vector3(0f, (_pMoving ? Mathf.Abs(Mathf.Sin(_walkPhase)) * 0.04f : Mathf.Sin(Time.time * 2.5f) * 0.012f), 0f);
             }
-            int pFrame = _pMoving ? Mathf.FloorToInt(_walkPhase) % 8 : 2;
-            _playerMat.SetTextureOffset("_BaseMap", new Vector2(pFrame / 8f, 0f));
 
             // Hobbi cheerfully hops behind!
             float thx = _px - _pDirX * 0.72f;
@@ -2126,19 +2368,20 @@ namespace Schloss
 
             float hopY = _hobbiHappyTimer > 0f ? Mathf.Abs(Mathf.Sin(_hobbiHappyTimer * 12f)) * 0.34f : Mathf.Abs(Mathf.Sin(_hopPhase)) * 0.16f;
             _hobbiGroup.transform.localPosition = GridToWorld(_hx, _hz, _hElev);
-            _hobbiQuad.transform.localPosition = new Vector3(0f, 0.48f + hopY, 0f);
-            FaceCameraY(_hobbiQuad.transform);
-
-            string hDir = PickCamDir8(_hDirX, _hDirZ);
-            string hKey = "hobbi_" + hDir;
-            if (_lastHobbiKey != hKey)
+            if (_hobbiVisual != null)
             {
-                var tex = LoadWalkTex(hKey);
-                if (tex != null) _hobbiMat.SetTexture("_BaseMap", tex);
-                _lastHobbiKey = hKey;
+                _hobbiVisual.localPosition = new Vector3(0f, hopY, 0f);
+                Vector3 hFwd = new Vector3(_hDirX, 0f, _hDirZ);
+                if (hFwd.sqrMagnitude > 0.001f)
+                {
+                    Quaternion hDes = Quaternion.LookRotation(hFwd.normalized, Vector3.up);
+                    _hobbiVisual.localRotation = Quaternion.Slerp(_hobbiVisual.localRotation, hDes, Mathf.Clamp01(dt * 10f));
+                }
+                float earFlop = hopY * 45f;
+                if (_hEarL != null) _hEarL.localRotation = _hEarLBase * Quaternion.Euler(-7f + earFlop, 0f, -10f);
+                if (_hEarR != null) _hEarR.localRotation = _hEarRBase * Quaternion.Euler(-7f + earFlop, 0f, 10f);
+                if (_hTail != null) _hTail.localRotation = _hTailBase * Quaternion.Euler(0f, Mathf.Sin(Time.time * 8f) * 14f, 0f);
             }
-            int hFrame = hopY > 0.03f ? Mathf.FloorToInt(_hopPhase) % 8 : 0;
-            _hobbiMat.SetTextureOffset("_BaseMap", new Vector2(hFrame / 8f, 0f));
         }
 
         private string PickCamDir8(float dx, float dz)
