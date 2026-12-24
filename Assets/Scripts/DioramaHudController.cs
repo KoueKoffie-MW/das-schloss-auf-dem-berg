@@ -27,6 +27,10 @@ namespace Schloss
 
         private GameObject _splashPanel;
         private GameObject _hudPanel;
+        private RectTransform _hudSafeArea;
+        private Rect _lastSafeArea;
+        private int _lastScreenW;
+        private int _lastScreenH;
         private GameObject _wardrobeModal;
         private Transform _wardrobeGrid;
         private GameObject _parentModal;
@@ -88,9 +92,7 @@ namespace Schloss
             var canvasGo = new GameObject("SchlossHudCanvas");
             canvasGo.transform.SetParent(transform, false);
             _canvas = canvasGo.AddComponent<Canvas>();
-            _canvas.renderMode = RenderMode.ScreenSpaceCamera;
-            _canvas.worldCamera = _uiCam;
-            _canvas.planeDistance = 1.0f;
+            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             _canvas.sortingOrder = 10;
 
             var scaler = canvasGo.AddComponent<CanvasScaler>();
@@ -117,6 +119,7 @@ namespace Schloss
 
         private void Update()
         {
+            ApplySafeArea();
             if (_parentHolding)
             {
                 _parentHoldProgress += Time.unscaledDeltaTime / 2.0f;
@@ -177,8 +180,14 @@ namespace Schloss
             Stretch(_hudPanel.AddComponent<RectTransform>());
             _hudPanel.SetActive(false);
 
+            var safeGo = new GameObject("SafeArea");
+            safeGo.transform.SetParent(_hudPanel.transform, false);
+            _hudSafeArea = safeGo.AddComponent<RectTransform>();
+            Stretch(_hudSafeArea);
+            ApplySafeArea(true);
+
             // Top-Left: Treasure Pill (3 Chests + Crown + Rose Count) & Dress Pill (6 pips)
-            var tPill = MakeImage("TreasurePill", _hudPanel.transform, _pillSprite, Palette.PureWhite, true);
+            var tPill = MakeImage("TreasurePill", _hudSafeArea, _pillSprite, Palette.PureWhite, true);
             SetRect(tPill.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(138f, -44f), new Vector2(240f, 56f));
             var rIcon = MakeImage("RoseIcon", tPill.transform, LoadSprite("rose_collectible"), Palette.PureWhite, false);
             rIcon.preserveAspect = true;
@@ -198,7 +207,7 @@ namespace Schloss
             _roseCountText = MakeText("RoseCount", tPill.transform, "0", 24, Palette.UiPinkDeep, FontStyle.Bold);
             SetRect(_roseCountText.rectTransform, new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-34f, 0f), new Vector2(54f, 40f));
 
-            var dPill = MakeImage("DressPill", _hudPanel.transform, _pillSprite, Palette.PureWhite, true);
+            var dPill = MakeImage("DressPill", _hudSafeArea, _pillSprite, Palette.PureWhite, true);
             SetRect(dPill.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(382f, -44f), new Vector2(216f, 56f));
             var dIcon = MakeText("DressLabel", dPill.transform, "D", 22, Palette.UiPinkDeep, FontStyle.Bold);
             SetRect(dIcon.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(28f, 0f), new Vector2(30f, 30f));
@@ -219,7 +228,7 @@ namespace Schloss
             for (int i = 0; i < 3; i++)
             {
                 var captured = idList[i];
-                var btn = MakeButton("Zone_" + captured, _hudPanel.transform, _circleSprite, shortLabels[i], 22, Palette.UiPinkDeep, () => _game?.SwitchDiorama(captured));
+                var btn = MakeButton("Zone_" + captured, _hudSafeArea, _circleSprite, shortLabels[i], 22, Palette.UiPinkDeep, () => _game?.SwitchDiorama(captured));
                 float xOff = -(400f - i * 68f);
                 SetRect(btn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(xOff, -44f), new Vector2(58f, 58f));
                 var star = MakeText("Star_" + captured, btn.transform, "*", 20, Palette.GoldAccent, FontStyle.Bold);
@@ -229,15 +238,15 @@ namespace Schloss
                 _zoneStars[captured] = star.gameObject;
             }
 
-            var timeBtn = MakeButton("TimeBtn", _hudPanel.transform, _circleSprite, "Day", 16, Palette.UiInk, () => _game?.CycleTimeOfDay());
+            var timeBtn = MakeButton("TimeBtn", _hudSafeArea, _circleSprite, "Day", 16, Palette.UiInk, () => _game?.CycleTimeOfDay());
             SetRect(timeBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-180f, -44f), new Vector2(58f, 58f));
             _timeBtnLabel = timeBtn.GetComponentInChildren<Text>();
 
-            var muteBtn = MakeButton("MuteBtn", _hudPanel.transform, _circleSprite, "On", 16, Palette.UiInk, () => _game?.ToggleMute());
+            var muteBtn = MakeButton("MuteBtn", _hudSafeArea, _circleSprite, "On", 16, Palette.UiInk, () => _game?.ToggleMute());
             SetRect(muteBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-112f, -44f), new Vector2(58f, 58f));
             _muteBtnLabel = muteBtn.GetComponentInChildren<Text>();
 
-            var parentBtn = MakeButton("ParentBtn", _hudPanel.transform, _circleSprite, "Set", 15, Palette.UiInk, () => { });
+            var parentBtn = MakeButton("ParentBtn", _hudSafeArea, _circleSprite, "Set", 15, Palette.UiInk, () => { });
             SetRect(parentBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-44f, -44f), new Vector2(58f, 58f));
             _parentRing = MakeImage("HoldRing", parentBtn.transform, _circlePinkSprite, Palette.UiPinkDeep, false);
             _parentRing.type = Image.Type.Filled;
@@ -250,25 +259,42 @@ namespace Schloss
             holdTrigger.OnUp   = () => { _parentHolding = false; _parentHoldProgress = 0f; if (_parentRing != null) _parentRing.fillAmount = 0f; };
 
             // Bottom-Left: Chunky 90° Rotate Buttons
-            var rotL = MakeButton("RotateLeftBtn", _hudPanel.transform, _circlePinkSprite, "<", 30, Palette.UiPinkDeep, () => _game?.RotateCamera(-1));
+            var rotL = MakeButton("RotateLeftBtn", _hudSafeArea, _circlePinkSprite, "<", 30, Palette.UiPinkDeep, () => _game?.RotateCamera(-1));
             SetRect(rotL.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(52f, 52f), new Vector2(72f, 72f));
 
-            var rotR = MakeButton("RotateRightBtn", _hudPanel.transform, _circlePinkSprite, ">", 30, Palette.UiPinkDeep, () => _game?.RotateCamera(1));
+            var rotR = MakeButton("RotateRightBtn", _hudSafeArea, _circlePinkSprite, ">", 30, Palette.UiPinkDeep, () => _game?.RotateCamera(1));
             SetRect(rotR.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(138f, 52f), new Vector2(72f, 72f));
 
             // Bottom-Right: Enter Castle, Wardrobe, Hint, Twirl
-            _enterCastleBtn = MakeButton("EnterCastleBtn", _hudPanel.transform, _circleGoldSprite, "Door", 16, Palette.UiInk, () => _game?.RequestEnterCastle());
+            _enterCastleBtn = MakeButton("EnterCastleBtn", _hudSafeArea, _circleGoldSprite, "Door", 16, Palette.UiInk, () => _game?.RequestEnterCastle());
             SetRect(_enterCastleBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-286f, 52f), new Vector2(68f, 68f));
             _enterCastleBtn.gameObject.SetActive(false);
 
-            var wardBtn = MakeButton("WardrobeBtn", _hudPanel.transform, _circleSprite, "Dress", 15, Palette.UiPinkDeep, OpenWardrobe);
+            var wardBtn = MakeButton("WardrobeBtn", _hudSafeArea, _circleSprite, "Dress", 15, Palette.UiPinkDeep, OpenWardrobe);
             SetRect(wardBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-206f, 52f), new Vector2(68f, 68f));
 
-            var hintBtn = MakeButton("HintBtn", _hudPanel.transform, _circleSprite, "Hint", 16, Palette.UiInk, () => _game?.SummonFairyHint());
+            var hintBtn = MakeButton("HintBtn", _hudSafeArea, _circleSprite, "Hint", 16, Palette.UiInk, () => _game?.SummonFairyHint());
             SetRect(hintBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-128f, 52f), new Vector2(68f, 68f));
 
-            var twirlBtn = MakeButton("TwirlBtn", _hudPanel.transform, _btnPinkSprite, "Spin", 17, Palette.PureWhite, () => _game?.TriggerTwirl());
+            var twirlBtn = MakeButton("TwirlBtn", _hudSafeArea, _btnPinkSprite, "Spin", 17, Palette.PureWhite, () => _game?.TriggerTwirl());
             SetRect(twirlBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-50f, 52f), new Vector2(68f, 68f));
+        }
+
+        private void ApplySafeArea(bool force = false)
+        {
+            if (_hudSafeArea == null) return;
+            int w = Screen.width;
+            int h = Screen.height;
+            if (w <= 0 || h <= 0) return;
+            Rect sa = Screen.safeArea;
+            if (!force && sa == _lastSafeArea && w == _lastScreenW && h == _lastScreenH) return;
+            _lastSafeArea = sa;
+            _lastScreenW = w;
+            _lastScreenH = h;
+            _hudSafeArea.anchorMin = new Vector2(sa.xMin / w, sa.yMin / h);
+            _hudSafeArea.anchorMax = new Vector2(sa.xMax / w, sa.yMax / h);
+            _hudSafeArea.offsetMin = Vector2.zero;
+            _hudSafeArea.offsetMax = Vector2.zero;
         }
 
         private void BuildWardrobeModal(Transform root)
@@ -505,11 +531,12 @@ namespace Schloss
 
         public void ApplySnapshot(HudSnapshot snap)
         {
-            if (snap == null) return;
+            if (snap == null || _roseCountText == null) return;
             _roseCountText.text = snap.totalRoses.ToString();
             for (int i = 0; i < _chestPips.Count; i++)
                 _chestPips[i].color = i < snap.chestsFound ? Palette.UiPipFilled : Palette.UiPipEmpty;
-            _crownPip.color = snap.crownFound ? Palette.UiCrownFilled : Palette.UiCrownEmpty;
+            if (_crownPip != null)
+                _crownPip.color = snap.crownFound ? Palette.UiCrownFilled : Palette.UiCrownEmpty;
 
             for (int i = 0; i < _dressPips.Count; i++)
                 _dressPips[i].color = i < snap.unlockedOutfits.Count ? Palette.UiPipFilled : Palette.UiPipEmpty;
@@ -521,9 +548,12 @@ namespace Schloss
                 _zoneStars[kv.Key].SetActive(snap.completedDioramas.Contains(kv.Key));
             }
 
-            _enterCastleBtn.gameObject.SetActive(snap.currentDiorama == DioramaId.CastleTower);
-            _timeBtnLabel.text = snap.timeOfDay == TimeOfDay.Morning ? "Day" : snap.timeOfDay == TimeOfDay.Sunset ? "Sun" : "Night";
-            _muteBtnLabel.text = snap.muted ? "Off" : "On";
+            if (_enterCastleBtn != null)
+                _enterCastleBtn.gameObject.SetActive(snap.currentDiorama == DioramaId.CastleTower);
+            if (_timeBtnLabel != null)
+                _timeBtnLabel.text = snap.timeOfDay == TimeOfDay.Morning ? "Day" : snap.timeOfDay == TimeOfDay.Sunset ? "Sun" : "Night";
+            if (_muteBtnLabel != null)
+                _muteBtnLabel.text = snap.muted ? "Off" : "On";
 
             if (_freeRoamLabel != null)
                 _freeRoamLabel.text = snap.freeRoam ? "Free-Roam Mode: On" : "Free-Roam Mode: Off";
