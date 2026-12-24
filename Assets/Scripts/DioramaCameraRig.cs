@@ -157,7 +157,7 @@ namespace Schloss
                     if (_dragMoved)
                     {
                         _targetAzimuth = _startAz + delta.x * 0.0085f;
-                        _targetPolar = Mathf.Clamp(_startPol - delta.y * 0.0052f, 0.50f, 1.06f);
+                        _targetPolar = Mathf.Clamp(_startPol + delta.y * 0.0052f, 0.50f, 1.06f);
                     }
                 }
                 else if (_pointerDown && t.touchId == _downPointerId &&
@@ -200,7 +200,7 @@ namespace Schloss
                 if (_dragMoved)
                 {
                     _targetAzimuth = _startAz + delta.x * 0.0085f;
-                    _targetPolar = Mathf.Clamp(_startPol - delta.y * 0.0052f, 0.50f, 1.06f);
+                    _targetPolar = Mathf.Clamp(_startPol + delta.y * 0.0052f, 0.50f, 1.06f);
                 }
             }
             else if (_pointerDown && mouse.leftButton.wasReleasedThisFrame)

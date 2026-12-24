@@ -399,13 +399,18 @@ namespace Schloss.Editor
                 FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 16.5f, 1.55f);
                 RenderToPng(cam, w, h, "Builds/verify_island1_rose_fountain.png");
 
-                // 2. Tight close-up of 3D Ansunet & 3D Hobbi
+                // 2. Tight close-up of 3D Ansunet (starter) & 3D Hobbi
                 Vector3 aPos = ctrl.GetAnsunetWorldPosition();
                 Vector3 hPos = ctrl.GetHobbiWorldPosition();
                 Vector3 mid = (aPos + hPos) * 0.5f + Vector3.up * 0.68f;
-                cam.transform.position = mid + new Vector3(0.55f, 0.38f, 3.0f);
+                cam.transform.position = mid + new Vector3(0.55f, 0.36f, 2.75f);
                 cam.transform.LookAt(mid);
                 RenderToPng(cam, w, h, "Builds/verify_closeup_ansunet_hobbi.png");
+
+                // 2b. Tight close-up of 3D Ansunet in pleated Crown Gown & 3D Hobbi
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
+                ctrl.PreviewFaceCharactersFront();
+                RenderToPng(cam, w, h, "Builds/verify_closeup_crown_gown.png");
 
                 // 3. Island 2 - Rainbow Elevator
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RainbowElevator, OutfitId.unicorn_gown);

@@ -1,22 +1,24 @@
 """
-Shared procedural 3D toybox builders, pure-NumPy texture painters, and Unity FBX exporter
-for 'Das Schloss auf dem Berg' (Blender 5.3 compatible).
+Shared procedural 3D toybox builders, high-res pure-NumPy texture painters,
+real-zebra-hide recolorer, and Unity FBX exporter for 'Das Schloss auf dem Berg' (Blender 5.3).
 
 Coordinate convention:
 - Ground base sits at Z = 0 in Blender (Y = 0 in Unity).
 - Front of every character/animal/prop faces -Y in Blender (+Z forward in Unity when exported
   with axis_forward='-Z', axis_up='Y').
 """
+import collections
 import math
 import os
 import bpy
 import bmesh
 import numpy as np
-from mathutils import Vector, Matrix, Euler
+from mathutils import Vector, Euler
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 MODELS_DIR = os.path.join(PROJECT_ROOT, "Assets", "Resources", "Models")
 TEX_DIR = os.path.join(MODELS_DIR, "Textures")
+RAW_ZEBRA_PATH = os.path.join(os.path.dirname(__file__), "raw_zebra_skin.jpg")
 
 
 def ensure_dirs():
@@ -53,26 +55,32 @@ def _save_rgba_png(filename, rgba_arr):
     return path
 
 
-def _draw_circle(img, cx, cy, rx, ry, color, soft=0.0):
+def _draw_circle(img, cx, cy, rx, ry, color, soft=0.0, opacity=1.0):
     h, w, _ = img.shape
-    yy, xx = np.mgrid[0:h, 0:w]
+    x0 = max(0, int(cx - rx - 3))
+    x1 = min(w, int(cx + rx + 4))
+    y0 = max(0, int(cy - ry - 3))
+    y1 = min(h, int(cy + ry + 4))
+    if x1 <= x0 or y1 <= y0:
+        return
+    yy, xx = np.mgrid[y0:y1, x0:x1]
     d = np.sqrt(((xx - cx) / max(rx, 1e-4)) ** 2 + ((yy - cy) / max(ry, 1e-4)) ** 2)
     if soft > 0.0:
-        a = np.clip((1.0 - d) / soft, 0.0, 1.0)
+        a = np.clip((1.0 - d) / soft, 0.0, 1.0) * opacity
     else:
-        a = np.clip((1.0 - d) * 20.0, 0.0, 1.0)
+        a = np.clip((1.0 - d) * 20.0, 0.0, 1.0) * opacity
     col = np.array(color, dtype=np.float32)
-    for c in range(3):
-        img[:, :, c] = img[:, :, c] * (1.0 - a) + col[c] * a
+    patch = img[y0:y1, x0:x1, :3]
+    img[y0:y1, x0:x1, :3] = patch * (1.0 - a[:, :, None]) + col[None, None, :] * a[:, :, None]
 
 
-def _draw_arc_smile(img, cx, cy, rx, ry, thickness, color, t_min=math.pi * 1.12, t_max=math.pi * 1.88):
-    steps = 120
+def _draw_arc(img, cx, cy, rx, ry, thickness, color, t_min, t_max, opacity=1.0):
+    steps = 160
     for i in range(steps):
         t = t_min + (t_max - t_min) * (i / (steps - 1))
         px = cx + math.cos(t) * rx
         py = cy + math.sin(t) * ry
-        _draw_circle(img, px, py, thickness, thickness, color)
+        _draw_circle(img, px, py, thickness, thickness, color, opacity=opacity)
 
 
 def _draw_polyline(img, pts, thickness, color):
@@ -88,19 +96,24 @@ def _draw_polyline(img, pts, thickness, color):
 
 def _draw_star(img, cx, cy, r_out, r_in, color):
     h, w, _ = img.shape
-    yy, xx = np.mgrid[0:h, 0:w]
+    x0 = max(0, int(cx - r_out - 2))
+    x1 = min(w, int(cx + r_out + 3))
+    y0 = max(0, int(cy - r_out - 2))
+    y1 = min(h, int(cy + r_out + 3))
+    if x1 <= x0 or y1 <= y0:
+        return
+    yy, xx = np.mgrid[y0:y1, x0:x1]
     dx = xx - cx
     dy = yy - cy
     ang = np.arctan2(dy, dx) - math.pi * 0.5
     dist = np.sqrt(dx * dx + dy * dy)
-    # 5-point star polar radius
     sector = (ang % (2 * math.pi / 5)) - (math.pi / 5)
     t = np.abs(sector) / (math.pi / 5)
     r = r_out * (1.0 - t) + r_in * t
     a = np.clip((r - dist) * 1.5, 0.0, 1.0)
     col = np.array(color, dtype=np.float32)
-    for c in range(3):
-        img[:, :, c] = img[:, :, c] * (1.0 - a) + col[c] * a
+    patch = img[y0:y1, x0:x1, :3]
+    img[y0:y1, x0:x1, :3] = patch * (1.0 - a[:, :, None]) + col[None, None, :] * a[:, :, None]
 
 
 def _draw_ansunet_text(img, x0, y_base, scale, color):
@@ -115,7 +128,7 @@ def _draw_ansunet_text(img, x0, y_base, scale, color):
     }
     advances = {"A": 1.05, "n": 0.80, "s": 0.72, "u": 0.80, "e": 0.78, "t": 0.66}
     cx = x0
-    th = max(2.2, scale * 0.105)
+    th = max(3.0, scale * 0.108)
     for ch in "Ansunet":
         for poly in strokes[ch]:
             pts = [(cx + px * scale, y_base + py * scale) for px, py in poly]
@@ -123,58 +136,147 @@ def _draw_ansunet_text(img, x0, y_base, scale, color):
         cx += advances[ch] * scale
 
 
+def build_recolored_hobbi_zebra_texture(raw_zebra_path=RAW_ZEBRA_PATH, out_size=1024):
+    """
+    Loads a real photographic zebra-hide texture and recolors it into STRICTLY 2 colors
+    (no white!): vibrant pastel pink (#FF85C4) light coat + rich sky blue (#32AEFF) stripes,
+    preserving natural organic stripe shapes and subtle plush fur-grain variation.
+    """
+    pink_rgb = hex_rgb_u8("#FF85C4")[None, None, :]
+    blue_rgb = hex_rgb_u8("#32AEFF")[None, None, :]
+
+    if not os.path.exists(raw_zebra_path):
+        print(f"[common_3d] WARNING: {raw_zebra_path} not found — using 2-color wave fallback.")
+        S = out_size
+        yy, xx = np.mgrid[0:S, 0:S]
+        w1 = np.sin(yy / S * math.pi * 6.0) * 32.0 + np.cos(xx / S * math.pi * 4.0) * 16.0
+        stripe_alpha = np.clip((np.sin((xx + w1) / S * math.pi * 10.0) + 0.15) * 4.0, 0.0, 1.0)[:, :, None]
+        out = np.ones((S, S, 4), dtype=np.float32)
+        out[:, :, :3] = pink_rgb * (1.0 - stripe_alpha) + blue_rgb * stripe_alpha
+        return _save_rgba_png("tex_hobbi_zebra.png", out)
+
+    img = bpy.data.images.load(raw_zebra_path, check_existing=False)
+    iw, ih = img.size[0], img.size[1]
+    buf = np.empty(iw * ih * 4, dtype=np.float32)
+    img.pixels.foreach_get(buf)
+    bpy.data.images.remove(img)
+    src = buf.reshape((ih, iw, 4))
+
+    # Center-crop square and resize cleanly
+    side = min(iw, ih)
+    sy = (ih - side) // 2
+    sx = (iw - side) // 2
+    crop = src[sy:sy + side, sx:sx + side, :3]
+    idx = np.linspace(0, side - 1, out_size).astype(np.int32)
+    rgb_src = crop[np.ix_(idx, idx)]
+
+    # Normalize luminance to isolate real dark zebra stripes from light fur
+    lum = 0.299 * rgb_src[:, :, 0] + 0.587 * rgb_src[:, :, 1] + 0.114 * rgb_src[:, :, 2]
+    lo, hi = np.percentile(lum, [4, 96])
+    lum_n = np.clip((lum - lo) / max(1e-4, hi - lo), 0.0, 1.0)
+
+    # Smooth anti-aliased 2-color blend: 0.0 = pink coat, 1.0 = sky-blue stripe (NO white!)
+    stripe_alpha = np.clip((0.56 - lum_n) / 0.22, 0.0, 1.0)[:, :, None]
+
+    # Subtle plush fur-grain variation preserved cleanly around [0.90, 1.06]
+    fur_grain = np.clip(0.90 + 0.16 * lum_n, 0.90, 1.06)[:, :, None]
+
+    out_rgb = (pink_rgb * (1.0 - stripe_alpha) + blue_rgb * stripe_alpha) * fur_grain
+    out_rgba = np.ones((out_size, out_size, 4), dtype=np.float32)
+    out_rgba[:, :, :3] = np.clip(out_rgb, 0.0, 1.0)
+
+    saved = _save_rgba_png("tex_hobbi_zebra.png", out_rgba)
+    print(f"[common_3d] Recolored real zebra texture (2-color pink+blue, no white) -> {saved}")
+    return saved
+
+
 def generate_all_textures():
-    """Creates all 8 stylized PNG textures using pure NumPy into Assets/Resources/Models/Textures/."""
+    """Creates high-res stylized PNG textures into Assets/Resources/Models/Textures/."""
     ensure_dirs()
 
-    # 1. tex_ansunet_face.png (512x512) - front face centered at (256, 256)
-    S = 512
+    # 1. tex_ansunet_face.png (1024x1024) - rich Nintendo/Pixar-style toddler face
+    S = 1024
     img = np.ones((S, S, 4), dtype=np.float32)
     skin = hex_rgb_u8("#FCE0D0")
     img[:, :, :3] = skin
-    # Warm rosy cheeks
-    _draw_circle(img, 148, 212, 46, 30, hex_rgb_u8("#FF9BB4"), soft=0.9)
-    _draw_circle(img, 364, 212, 46, 30, hex_rgb_u8("#FF9BB4"), soft=0.9)
-    # Soft peach blush nose
-    _draw_circle(img, 256, 224, 14, 10, hex_rgb_u8("#EBA691"), soft=0.7)
-    # Big adorable sky-blue eyes
-    for ex in (180, 332):
-        _draw_circle(img, ex, 278, 42, 46, hex_rgb_u8("#FFFFFF"))
-        _draw_circle(img, ex, 274, 34, 38, hex_rgb_u8("#4C8DC4"))
-        _draw_circle(img, ex, 270, 26, 30, hex_rgb_u8("#6CB6EA"))
-        _draw_circle(img, ex, 274, 18, 21, hex_rgb_u8("#1F2A3C"))
-        # Double catchlights
-        _draw_circle(img, ex - 12, 290, 10, 10, hex_rgb_u8("#FFFFFF"))
-        _draw_circle(img, ex + 10, 260, 5, 5, hex_rgb_u8("#FFFFFF"))
-        # Top lash line
-        _draw_arc_smile(img, ex, 282, 41, 41, 5.2, hex_rgb_u8("#4B3328"), math.pi * 0.14, math.pi * 0.86)
-        # Soft brown eyebrow
-        _draw_arc_smile(img, ex, 326, 36, 16, 5.5, hex_rgb_u8("#6D4A36"), math.pi * 0.18, math.pi * 0.82)
-    # Sweet toddler smile
-    _draw_arc_smile(img, 256, 198, 40, 28, 5.5, hex_rgb_u8("#C85C68"), math.pi * 1.15, math.pi * 1.85)
+    # Subtle warm forehead/chin ambient shading
+    yy = np.linspace(0.0, 1.0, S, dtype=np.float32)[:, None, None]
+    img[:, :, :3] *= (0.97 + 0.045 * yy)
+    # Multi-layered soft rosy cheeks
+    _draw_circle(img, 300, 418, 108, 72, hex_rgb_u8("#FFA2BB"), soft=0.95, opacity=0.65)
+    _draw_circle(img, 724, 418, 108, 72, hex_rgb_u8("#FFA2BB"), soft=0.95, opacity=0.65)
+    _draw_circle(img, 310, 424, 52, 34, hex_rgb_u8("#FF85A8"), soft=0.95, opacity=0.45)
+    _draw_circle(img, 714, 424, 52, 34, hex_rgb_u8("#FF85A8"), soft=0.95, opacity=0.45)
+    # Tiny blush nose highlight
+    _draw_circle(img, 512, 448, 32, 20, hex_rgb_u8("#E89F8A"), soft=0.85, opacity=0.55)
+    _draw_circle(img, 512, 456, 12, 7, hex_rgb_u8("#FFF0E8"), soft=0.8, opacity=0.45)
+    # Expressive layered sky-blue toddler eyes
+    for ex in (362, 662):
+        # Soft sclera + slight upper-lid shadow
+        _draw_circle(img, ex, 552, 86, 94, hex_rgb_u8("#FBFBFF"))
+        _draw_arc(img, ex, 560, 84, 88, 10, hex_rgb_u8("#D8CFE0"), math.pi * 0.14, math.pi * 0.86, opacity=0.55)
+        # Outer limbal ring + gradient iris
+        _draw_circle(img, ex, 544, 68, 76, hex_rgb_u8("#2E5D8F"))
+        _draw_circle(img, ex, 542, 60, 68, hex_rgb_u8("#4C93CE"))
+        _draw_circle(img, ex, 534, 48, 52, hex_rgb_u8("#76C4F5"))
+        # Deep pupil
+        _draw_circle(img, ex, 546, 35, 40, hex_rgb_u8("#1A2233"))
+        # Glossy catchlights
+        _draw_circle(img, ex - 22, 578, 19, 19, hex_rgb_u8("#FFFFFF"))
+        _draw_circle(img, ex + 20, 516, 10, 10, hex_rgb_u8("#FFFFFF"))
+        _draw_circle(img, ex - 10, 522, 6, 6, hex_rgb_u8("#D8F2FF"), opacity=0.8)
+        # Eyelid crease & curved lashes
+        _draw_arc(img, ex, 562, 82, 84, 10.5, hex_rgb_u8("#452E24"), math.pi * 0.11, math.pi * 0.89)
+        _draw_arc(img, ex, 594, 72, 60, 4.0, hex_rgb_u8("#C99684"), math.pi * 0.22, math.pi * 0.78, opacity=0.65)
+        # Feathered chestnut eyebrows
+        _draw_arc(img, ex, 650, 74, 30, 10.5, hex_rgb_u8("#6B4733"), math.pi * 0.16, math.pi * 0.84)
+    # Sweet rosy smile + soft lower lip hint
+    _draw_arc(img, 512, 392, 80, 54, 10.5, hex_rgb_u8("#C85666"), math.pi * 1.15, math.pi * 1.85)
+    _draw_circle(img, 512, 330, 32, 10, hex_rgb_u8("#EE98A4"), soft=0.9, opacity=0.45)
     _save_rgba_png("tex_ansunet_face.png", img)
 
-    # 2. tex_ansunet_shirt.png (512x512) - coral red shirt with "Ansunet", MATLAB logo & Simscape patch
+    # 2. tex_ansunet_hair.png (512x512) - painted silky chestnut hair strands + warm sheen
+    H = 512
+    yy, xx = np.mgrid[0:H, 0:H]
+    strand_a = np.sin(xx / H * math.pi * 42.0) * 0.5 + 0.5
+    strand_b = np.sin(xx / H * math.pi * 96.0 + np.sin(yy / H * math.pi * 2.0) * 1.5) * 0.5 + 0.5
+    sheen = np.exp(-((yy / H - 0.62) ** 2) / 0.022) * 0.26
+    base = hex_rgb_u8("#6E4833")[None, None, :]
+    dark = hex_rgb_u8("#4D3021")[None, None, :]
+    gold = hex_rgb_u8("#B58059")[None, None, :]
+    hair = np.ones((H, H, 4), dtype=np.float32)
+    mix = (0.55 * strand_a + 0.45 * strand_b)[:, :, None]
+    rgb = dark * (1.0 - mix) + base * mix
+    rgb = rgb * (1.0 - sheen[:, :, None]) + gold * sheen[:, :, None]
+    hair[:, :, :3] = rgb
+    _save_rgba_png("tex_ansunet_hair.png", hair)
+
+    # 3. tex_ansunet_shirt.png (1024x1024) - coral-red shirt with "Ansunet" & crisp MATLAB logo
     img = np.ones((S, S, 4), dtype=np.float32)
     img[:, :, :3] = hex_rgb_u8("#F2524D")
-    # Subtle soft shading bottom-to-top
-    yy = np.linspace(0.0, 1.0, S, dtype=np.float32)[:, None, None]
-    img[:, :, :3] *= (0.90 + 0.14 * yy)
-    # Crisp white "Ansunet" lettering across chest
-    _draw_ansunet_text(img, 62, 224, 68, hex_rgb_u8("#FFFFFF"))
-    # Gentle underline
-    _draw_polyline(img, [(70, 204), (442, 208)], 6.5, hex_rgb_u8("#FFE8E6"))
-    # Tiny MATLAB L-membrane badge on upper-right chest (viewer's right, matching photo!)
-    mx, my = 368, 344
-    _draw_polyline(img, [(mx - 34, my - 10), (mx + 2, my + 24), (mx + 34, my - 18), (mx - 6, my - 22), (mx - 34, my - 10)], 9, hex_rgb_u8("#3B84C4"))
-    _draw_polyline(img, [(mx - 20, my - 4), (mx + 4, my + 18), (mx + 24, my - 12)], 11, hex_rgb_u8("#F26C29"))
-    _draw_circle(img, mx + 2, my + 6, 12, 12, hex_rgb_u8("#FFD166"))
-    # Tiny Simscape pill on side edge
-    img[220:268, 448:500, :3] = hex_rgb_u8("#CFE8FA")
-    img[232:256, 456:492, :3] = hex_rgb_u8("#4C8DC4")
+    # Save matching pure solid coral texture so sleeves/hem match the chest sRGB 100% identically!
+    solid_shirt = np.ones((128, 128, 4), dtype=np.float32)
+    solid_shirt[:, :, :3] = hex_rgb_u8("#F2524D")
+    _save_rgba_png("tex_ansunet_shirt_solid.png", solid_shirt)
+
+    # Subtle Simscape sleeve patch texture (same coral base!)
+    sleeve_img = np.ones((256, 256, 4), dtype=np.float32)
+    sleeve_img[:, :, :3] = hex_rgb_u8("#F2524D")
+    sleeve_img[96:164, 78:178, :3] = hex_rgb_u8("#CFE8FA")
+    sleeve_img[106:142, 88:168, :3] = hex_rgb_u8("#5BA2DC")
+    sleeve_img[146:158, 96:160, :3] = hex_rgb_u8("#316A9E")
+    _save_rgba_png("tex_ansunet_sleeve.png", sleeve_img)
+
+    # Crisp centered "Ansunet" text across chest + gentle underline + refined MATLAB L-membrane badge
+    _draw_ansunet_text(img, 126, 438, 134, hex_rgb_u8("#FFFFFF"))
+    _draw_polyline(img, [(144, 404), (878, 412)], 12.0, hex_rgb_u8("#FFE8E6"))
+    mx, my = 742, 676
+    _draw_polyline(img, [(mx - 68, my - 18), (mx + 4, my + 48), (mx + 68, my - 36), (mx - 12, my - 44), (mx - 68, my - 18)], 18, hex_rgb_u8("#357FC4"))
+    _draw_polyline(img, [(mx - 40, my - 8), (mx + 8, my + 34), (mx + 48, my - 22)], 21, hex_rgb_u8("#F26C29"))
+    _draw_circle(img, mx + 4, my + 12, 24, 24, hex_rgb_u8("#FFD166"))
     _save_rgba_png("tex_ansunet_shirt.png", img)
 
-    # 3. tex_ansunet_pants.png (256x256) - royal blue & white wavy zebra stripes
+    # 4. tex_ansunet_pants.png (256x256) - royal blue & white wavy zebra stripes
     P = 256
     yy, xx = np.mgrid[0:P, 0:P]
     wave = np.sin(xx / P * math.pi * 4.0) * 14.0 + np.cos(xx / P * math.pi * 2.0) * 8.0
@@ -186,24 +288,10 @@ def generate_all_textures():
     pants[:, :, :3] = blue * mask + white * (1.0 - mask)
     _save_rgba_png("tex_ansunet_pants.png", pants)
 
-    # 4. tex_hobbi_zebra.png (512x512) - creamy white bunny with pink & sky-blue zebra stripes!
-    yy, xx = np.mgrid[0:S, 0:S]
-    w1 = np.sin(xx / S * math.pi * 6.0) * 24.0 + np.cos(yy / S * math.pi * 4.0) * 12.0
-    band = ((yy + w1) / S * 9.0) % 1.0
-    pink_m = np.clip(1.0 - np.abs(band - 0.25) / 0.14, 0.0, 1.0)
-    blue_m = np.clip(1.0 - np.abs(band - 0.72) / 0.14, 0.0, 1.0)
-    pink_m = np.clip(pink_m * 2.2, 0.0, 1.0)[:, :, None]
-    blue_m = np.clip(blue_m * 2.2, 0.0, 1.0)[:, :, None]
-    cream = hex_rgb_u8("#FFF7FB")[None, None, :]
-    pink = hex_rgb_u8("#FF74BC")[None, None, :]
-    sky = hex_rgb_u8("#5AC8FF")[None, None, :]
-    hobbi = np.ones((S, S, 4), dtype=np.float32)
-    rgb = cream * (1.0 - pink_m) + pink * pink_m
-    rgb = rgb * (1.0 - blue_m) + sky * blue_m
-    hobbi[:, :, :3] = rgb
-    _save_rgba_png("tex_hobbi_zebra.png", hobbi)
+    # 5. tex_hobbi_zebra.png (1024x1024) - recolored from REAL zebra hide photograph!
+    build_recolored_hobbi_zebra_texture(RAW_ZEBRA_PATH, out_size=1024)
 
-    # 5. tex_fawn_spots.png (256x256)
+    # 6. tex_fawn_spots.png (256x256)
     img = np.ones((P, P, 4), dtype=np.float32)
     img[:, :, :3] = hex_rgb_u8("#C98E5B")
     rng = np.random.default_rng(42)
@@ -213,7 +301,7 @@ def generate_all_textures():
         _draw_circle(img, cx, cy, rng.uniform(8, 15), rng.uniform(6, 12), hex_rgb_u8("#FFF4E4"), soft=0.35)
     _save_rgba_png("tex_fawn_spots.png", img)
 
-    # 6. tex_mushroom_cap.png (256x256)
+    # 7. tex_mushroom_cap.png (256x256)
     img = np.ones((P, P, 4), dtype=np.float32)
     img[:, :, :3] = hex_rgb_u8("#F04F78")
     spots = [(45, 70, 22), (128, 110, 26), (205, 80, 20), (85, 175, 24), (175, 185, 22), (235, 170, 16), (25, 195, 15)]
@@ -221,7 +309,7 @@ def generate_all_textures():
         _draw_circle(img, cx, cy, r, r, hex_rgb_u8("#FFF9F2"), soft=0.2)
     _save_rgba_png("tex_mushroom_cap.png", img)
 
-    # 7. tex_picnic_gingham.png (256x256)
+    # 8. tex_picnic_gingham.png (256x256)
     yy, xx = np.mgrid[0:P, 0:P]
     gx = ((xx // 32) % 2).astype(np.float32)
     gy = ((yy // 32) % 2).astype(np.float32)
@@ -232,29 +320,22 @@ def generate_all_textures():
     img[:, :, :3] = w_col * (1.0 - gval) + p_col * gval
     _save_rgba_png("tex_picnic_gingham.png", img)
 
-    # 8. tex_starlight_dress.png (512x512)
-    img = np.ones((S, S, 4), dtype=np.float32)
-    yy = np.linspace(0.0, 1.0, S, dtype=np.float32)[:, None, None]
+    # 9. tex_starlight_dress.png (512x512)
+    img = np.ones((H, H, 4), dtype=np.float32)
+    yy = np.linspace(0.0, 1.0, H, dtype=np.float32)[:, None, None]
     top_c = hex_rgb_u8("#3B3A8C")[None, None, :]
     bot_c = hex_rgb_u8("#26225E")[None, None, :]
     img[:, :, :3] = bot_c * (1.0 - yy) + top_c * yy
     rng = np.random.default_rng(7)
-    for _ in range(38):
-        sx = rng.uniform(24, S - 24)
-        sy = rng.uniform(24, S - 24)
+    for _ in range(42):
+        sx = rng.uniform(24, H - 24)
+        sy = rng.uniform(24, H - 24)
         sr = rng.uniform(10, 22)
         _draw_star(img, sx, sy, sr, sr * 0.42, hex_rgb_u8("#FFE27A"))
     _save_rgba_png("tex_starlight_dress.png", img)
 
 
 # --- Material Helper (Blender 5.3 Safe!) ---
-
-_MAT_CACHE = {}
-
-
-def clear_mat_cache():
-    _MAT_CACHE.clear()
-
 
 def make_mat(name, rgba=(1, 1, 1, 1), roughness=0.62, metallic=0.0, emission_rgba=None, emission_strength=0.0, tex_name=None):
     full_name = f"MatTex_{os.path.splitext(tex_name)[0]}" if tex_name else name
@@ -311,10 +392,11 @@ def _finish_mesh(obj, name, mat, parent=None, smooth=True, subdiv=0):
     return obj
 
 
-def make_sphere(name, radius, loc, mat, parent=None, segments=20, rings=14, scale=(1, 1, 1)):
+def make_sphere(name, radius, loc, mat, parent=None, segments=22, rings=16, scale=(1, 1, 1), rot=(0, 0, 0)):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=segments, ring_count=rings, radius=radius, location=(0, 0, 0))
     obj = bpy.context.active_object
     obj.location = Vector(loc)
+    obj.rotation_euler = Euler(rot)
     obj.scale = Vector(scale)
     return _finish_mesh(obj, name, mat, parent)
 
@@ -337,7 +419,7 @@ def make_cone(name, r1, r2, depth, loc, mat, parent=None, verts=20, rot=(0, 0, 0
     return _finish_mesh(obj, name, mat, parent)
 
 
-def make_torus(name, major_r, minor_r, loc, mat, parent=None, rot=(0, 0, 0), scale=(1, 1, 1), maj_seg=24, min_seg=12):
+def make_torus(name, major_r, minor_r, loc, mat, parent=None, rot=(0, 0, 0), scale=(1, 1, 1), maj_seg=28, min_seg=14):
     bpy.ops.mesh.primitive_torus_add(major_radius=major_r, minor_radius=minor_r, major_segments=maj_seg, minor_segments=min_seg, location=(0, 0, 0))
     obj = bpy.context.active_object
     obj.location = Vector(loc)
@@ -370,7 +452,7 @@ def make_lathe(name, profile_rz, segments, loc, mat, parent=None, rot=(0, 0, 0),
     for pi, (r, z) in enumerate(profile_rz):
         ring = []
         for si in range(segments):
-            ang = (si / segments) * math.pi * 2.0 - math.pi * 0.5  # seam on back (+Y)
+            ang = (si / segments) * math.pi * 2.0 - math.pi * 0.5
             v = bm.verts.new((math.cos(ang) * r, math.sin(ang) * r, z))
             ring.append(v)
         rings.append(ring)
@@ -404,6 +486,53 @@ def make_lathe(name, profile_rz, segments, loc, mat, parent=None, rot=(0, 0, 0),
     bpy.context.collection.objects.link(obj)
     obj.location = Vector(loc)
     obj.rotation_euler = Euler(rot)
+    return _finish_mesh(obj, name, mat, parent, smooth=True)
+
+
+def make_pleated_skirt(name, profile_rz, segments, pleat_count, pleat_amp, loc, mat, parent=None, scallop_amp=0.0):
+    """Builds a sculpted skirt/tutu/ballgown with soft radial fabric pleats & optional scalloped hem."""
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    rings = []
+    n_p = len(profile_rz)
+    for pi, (r, z) in enumerate(profile_rz):
+        t_hem = 1.0 - (pi / max(1, n_p - 1))  # 1 at bottom hem, 0 at waist/top
+        ring = []
+        for si in range(segments):
+            ang = (si / segments) * math.pi * 2.0 - math.pi * 0.5
+            wave = math.sin(ang * pleat_count)
+            rr = r + wave * pleat_amp * (t_hem ** 1.25)
+            zz = z + abs(wave) * scallop_amp * (t_hem ** 2.0)
+            ring.append(bm.verts.new((math.cos(ang) * rr, math.sin(ang) * rr, zz)))
+        rings.append(ring)
+
+    for pi in range(n_p - 1):
+        v0 = pi / max(1, n_p - 1)
+        v1 = (pi + 1) / max(1, n_p - 1)
+        for si in range(segments):
+            sn = (si + 1) % segments
+            u0 = si / segments
+            u1 = (si + 1) / segments
+            f = bm.faces.new((rings[pi][si], rings[pi][sn], rings[pi + 1][sn], rings[pi + 1][si]))
+            f.smooth = True
+            f.loops[0][uv_layer].uv = (u0, v0)
+            f.loops[1][uv_layer].uv = (u1, v0)
+            f.loops[2][uv_layer].uv = (u1, v1)
+            f.loops[3][uv_layer].uv = (u0, v1)
+
+    if profile_rz[0][0] > 0.002:
+        f = bm.faces.new(list(reversed(rings[0])))
+        f.smooth = True
+    if profile_rz[-1][0] > 0.002:
+        f = bm.faces.new(rings[-1])
+        f.smooth = True
+
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    obj.location = Vector(loc)
     return _finish_mesh(obj, name, mat, parent, smooth=True)
 
 
@@ -446,7 +575,7 @@ def make_tube(name, points, radii, mat, parent=None, segs=12):
 
 
 def project_front_uv(obj, x_range, z_range):
-    """Projects clean front-facing planar UVs (facing -Y). Back vertices clamp to border skin/fabric."""
+    """Projects clean front-facing planar UVs (facing -Y). Back vertices clamp to border color."""
     mesh = obj.data
     if not mesh.uv_layers:
         mesh.uv_layers.new(name="UVMap")
@@ -467,8 +596,30 @@ def project_front_uv(obj, x_range, z_range):
                 uv_layer[li].uv = (u, w)
 
 
+def project_spherical_uv(obj, repeat_u=1.0, repeat_v=1.0):
+    """Seamless spherical UV unwrap so photographic animal fur wraps organically with no box seams."""
+    mesh = obj.data
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap")
+    uv_layer = mesh.uv_layers.active.data
+    for poly in mesh.polygons:
+        us = []
+        vs = []
+        for li in poly.loop_indices:
+            v = mesh.vertices[mesh.loops[li].vertex_index].co.normalized()
+            u = (math.atan2(v.x, -v.y) / (2.0 * math.pi) + 0.5) * repeat_u
+            w = (math.asin(max(-1.0, min(1.0, v.z))) / math.pi + 0.5) * repeat_v
+            us.append(u)
+            vs.append(w)
+        # Prevent UV wrap-around stretching across the back seam
+        if max(us) - min(us) > repeat_u * 0.5:
+            us = [u + repeat_u if u < repeat_u * 0.5 else u for u in us]
+        for k, li in enumerate(poly.loop_indices):
+            uv_layer[li].uv = (us[k], vs[k])
+
+
 def project_box_uv(obj, scale=1.0):
-    """Simple cylindrical/box UV mapping for patterned textures like stripes/spots/gingham."""
+    """Simple box UV mapping for regular patterned fabrics like stripes/spots/gingham."""
     mesh = obj.data
     if not mesh.uv_layers:
         mesh.uv_layers.new(name="UVMap")
