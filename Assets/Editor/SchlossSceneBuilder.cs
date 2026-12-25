@@ -21,7 +21,7 @@ namespace Schloss.Editor
     {
         public static void ConfigureTextures()
         {
-            string[] dirs = { "Assets/Resources/Sprites", "Assets/Resources/Walk" };
+            string[] dirs = { "Assets/Resources/Sprites" };
             foreach (var d in dirs)
             {
                 if (!Directory.Exists(d)) continue;
@@ -223,17 +223,17 @@ namespace Schloss.Editor
             AssetDatabase.AddObjectToAsset(tone, profile);
 
             var bloom = profile.Add<Bloom>(true);
-            bloom.intensity.overrideState = true; bloom.intensity.value = 0.28f;
-            bloom.threshold.overrideState = true; bloom.threshold.value = 1.05f;
+            bloom.intensity.overrideState = true; bloom.intensity.value = 0.16f;
+            bloom.threshold.overrideState = true; bloom.threshold.value = 1.25f;
             AssetDatabase.AddObjectToAsset(bloom, profile);
 
             var vig = profile.Add<Vignette>(true);
-            vig.intensity.overrideState = true; vig.intensity.value = 0.18f;
+            vig.intensity.overrideState = true; vig.intensity.value = 0.14f;
             AssetDatabase.AddObjectToAsset(vig, profile);
 
             var ca = profile.Add<ColorAdjustments>(true);
-            ca.saturation.overrideState = true; ca.saturation.value = 8f;
-            ca.contrast.overrideState = true; ca.contrast.value = 5f;
+            ca.saturation.overrideState = true; ca.saturation.value = 12f;
+            ca.contrast.overrideState = true; ca.contrast.value = 10f;
             AssetDatabase.AddObjectToAsset(ca, profile);
 
             EditorUtility.SetDirty(profile);
@@ -317,11 +317,15 @@ namespace Schloss.Editor
             // GameRoot with clean 1-MonoBehaviour-per-file controllers
             var rootGo = new GameObject("GameRoot");
             var audio = rootGo.AddComponent<DioramaAudio>();
+            var dollhouse = rootGo.AddComponent<CastleDollhouse3D>();
             var ctrl = rootGo.AddComponent<DioramaGameController>();
             var hud = rootGo.AddComponent<DioramaHudController>();
             ctrl.InjectReferences(audio, camRig, sun, cam);
+            ctrl.InjectDollhouse(dollhouse);
             ctrl.InjectTemplateMaterials(baseLitOpaque, baseLitEmissive, baseUnlitTransparent, baseUnlitCutout);
+            dollhouse.InjectReferences(ctrl, audio, camRig, cam);
             hud.InjectReferences(ctrl, cam);
+            EditorUtility.SetDirty(dollhouse);
             EditorUtility.SetDirty(ctrl);
             EditorUtility.SetDirty(hud);
             EditorUtility.SetDirty(vol);
@@ -405,7 +409,18 @@ namespace Schloss.Editor
                 cam.transform.LookAt(midA);
                 RenderToPng(cam, 512, 512, Path.Combine(outDir, "hero_card_ansunet.png"));
 
-                // 2. Hero card portrait: Mathilda + Owley
+                // 2. Ansunet unified 3D studio wardrobe portraits for all 6 outfits
+                foreach (OutfitId oid in DioramaLevels.AllOutfits)
+                {
+                    ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, oid);
+                    ctrl.PreviewFaceCharactersFront();
+                    Vector3 ap = ctrl.GetAnsunetWorldPosition() + Vector3.up * 0.78f;
+                    cam.transform.position = ap + new Vector3(0.32f, 0.24f, 2.75f);
+                    cam.transform.LookAt(ap);
+                    RenderToPng(cam, 512, 512, Path.Combine(outDir, $"ansunet_{oid}.png"));
+                }
+
+                // 3. Hero card portrait: Mathilda + Owley
                 ctrl.PreviewSetHero(HeroId.Mathilda);
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
                 ctrl.PreviewFaceCharactersFront();
@@ -416,24 +431,18 @@ namespace Schloss.Editor
                 cam.transform.LookAt(midM);
                 RenderToPng(cam, 512, 512, Path.Combine(outDir, "hero_card_mathilda.png"));
 
-                // 3. Standalone Owley portrait for Castle Dollhouse tray
-                Vector3 owFocus = oPos + Vector3.up * 0.62f;
-                cam.transform.position = owFocus + new Vector3(0.28f, 0.20f, 1.55f);
-                cam.transform.LookAt(owFocus);
-                RenderToPng(cam, 512, 512, Path.Combine(outDir, "owley_owl.png"));
-
-                // 4. Mathilda wardrobe portraits for all 6 outfits
+                // 4. Mathilda unified 3D studio wardrobe portraits for all 6 outfits
                 foreach (OutfitId oid in DioramaLevels.AllOutfits)
                 {
                     ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, oid);
                     ctrl.PreviewFaceCharactersFront();
-                    Vector3 mp = ctrl.GetAnsunetWorldPosition() + Vector3.up * 0.76f;
-                    cam.transform.position = mp + new Vector3(0.32f, 0.22f, 2.35f);
+                    Vector3 mp = ctrl.GetAnsunetWorldPosition() + Vector3.up * 0.80f;
+                    cam.transform.position = mp + new Vector3(0.32f, 0.24f, 2.75f);
                     cam.transform.LookAt(mp);
                     RenderToPng(cam, 512, 512, Path.Combine(outDir, $"mathilda_{oid}.png"));
                 }
 
-                Debug.Log("[SchlossSceneBuilder] RenderCharacterPortraits PASS: 9 portrait PNGs rendered to Assets/Resources/Sprites/.");
+                Debug.Log("[SchlossSceneBuilder] RenderCharacterPortraits PASS: 14 unified 3D portrait PNGs rendered to Assets/Resources/Sprites/.");
             }
             finally
             {
@@ -466,6 +475,7 @@ namespace Schloss.Editor
 
             var cam = Camera.main;
             if (cam == null) throw new Exception("VerifySceneRender FAIL: Main Camera missing");
+            var camRig = cam.GetComponent<DioramaCameraRig>();
 
             if (!Directory.Exists("Builds")) Directory.CreateDirectory("Builds");
             const int w = 1280;
@@ -493,7 +503,8 @@ namespace Schloss.Editor
                     throw new Exception("VerifySceneRender FAIL: ActivateToy failed to extend rf_block_west");
                 ctrl.ActivateToy(ToyKind.SlideBlock, "rf_block_west");
 
-                FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 16.5f, 1.55f);
+                if (camRig != null) camRig.SnapImmediate();
+                else FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 13.4f, 1.55f);
                 RenderToPng(cam, w, h, "Builds/verify_island1_rose_fountain.png");
 
                 // 2. Tight close-up of 3D Ansunet (starter) & 3D Hobbi
@@ -534,7 +545,8 @@ namespace Schloss.Editor
                 var snap2 = ctrl.GetSnapshot();
                 if (snap2.toys == null || snap2.toys.Count != 3)
                     throw new Exception($"VerifySceneRender FAIL: Island II expected 3 toys, got {snap2.toys?.Count ?? -1}");
-                FrameOrbit(cam, Mathf.PI * 0.22f, 0.88f, 18.8f, 2.0f);
+                if (camRig != null) camRig.SnapImmediate();
+                else FrameOrbit(cam, Mathf.PI * 0.22f, 0.88f, 15.2f, 2.0f);
                 RenderToPng(cam, w, h, "Builds/verify_island2_rainbow_elevator.png");
 
                 // 4. Island 3 - Castle Tower (crown gown) + clean 3D capture
@@ -543,23 +555,74 @@ namespace Schloss.Editor
                 var snap3 = ctrl.GetSnapshot();
                 if (snap3.toys == null || snap3.toys.Count != 4)
                     throw new Exception($"VerifySceneRender FAIL: Island III expected 4 toys, got {snap3.toys?.Count ?? -1}");
-                FrameOrbit(cam, Mathf.PI * 0.20f, 0.88f, 20.5f, 2.45f);
+                if (camRig != null) camRig.SnapImmediate();
+                else FrameOrbit(cam, Mathf.PI * 0.20f, 0.88f, 16.6f, 2.45f);
                 RenderToPng(cam, w, h, "Builds/verify_island3_castle_tower.png");
 
-                // 5. HUD + ToyDock captures + Splash character picker capture
+                // 5. Zero-reading HUD + ToyDock captures + Celebration card + Splash picker
                 hud.PreviewShowHudForCapture(cam);
                 RenderToPng(cam, w, h, "Builds/verify_hud_island3_toydock.png");
 
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
                 ctrl.PreviewFaceCharactersFront();
-                FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 16.5f, 1.55f);
+                if (camRig != null) camRig.SnapImmediate();
+                else FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 13.4f, 1.55f);
                 hud.PreviewShowHudForCapture(cam);
                 RenderToPng(cam, w, h, "Builds/verify_hud_island1_toydock.png");
+
+                hud.PreviewShowCelebrationForCapture(cam, DioramaId.RoseFountain);
+                RenderToPng(cam, w, h, "Builds/verify_hud_celebration.png");
 
                 hud.PreviewShowSplashForCapture(cam);
                 RenderToPng(cam, w, h, "Builds/verify_hud_splash_picker.png");
 
-                // 6. Verify DE / AF / EN voice parity and Mathilda + Owley voice clips imported cleanly
+                // 5b. Live 3D Cutaway Castle Dollhouse captures (Salon, Tea Party, Bedroom)
+                ctrl.SetDollhouseOpen(true, DollhouseRoom.Salon);
+                if (camRig != null) camRig.SnapImmediate();
+                hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Salon);
+                RenderToPng(cam, w, h, "Builds/verify_dollhouse_salon.png");
+
+                ctrl.SwitchDollhouseRoom(DollhouseRoom.Tea);
+                if (camRig != null) camRig.SnapImmediate();
+                hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Tea);
+                RenderToPng(cam, w, h, "Builds/verify_dollhouse_tea.png");
+
+                ctrl.SwitchDollhouseRoom(DollhouseRoom.Bedroom);
+                if (camRig != null) camRig.SnapImmediate();
+                hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Bedroom);
+                RenderToPng(cam, w, h, "Builds/verify_dollhouse_bedroom.png");
+
+                ctrl.SetDollhouseOpen(false);
+
+                // 6. Verify 6 Dollhouse furniture FBXs and 16 kept sprites imported cleanly
+                string[] requiredModels =
+                {
+                    "doll_throne_3d", "doll_mirror_3d", "doll_tea_table_3d",
+                    "doll_tea_chair_3d", "doll_bed_3d", "doll_lamp_3d",
+                };
+                foreach (var mk in requiredModels)
+                {
+                    var go = Resources.Load<GameObject>($"Models/{mk}");
+                    if (go == null)
+                        throw new Exception($"VerifySceneRender FAIL: missing Model Models/{mk}");
+                }
+
+                string[] requiredSprites =
+                {
+                    "rose_collectible", "icon-512", "hero_card_ansunet", "hero_card_mathilda",
+                    "ansunet_starter", "ansunet_rose_sundress", "ansunet_fairy_tutu",
+                    "ansunet_unicorn_gown", "ansunet_starlight_gown", "ansunet_crown_gown",
+                    "mathilda_starter", "mathilda_rose_sundress", "mathilda_fairy_tutu",
+                    "mathilda_unicorn_gown", "mathilda_starlight_gown", "mathilda_crown_gown",
+                };
+                foreach (var sk in requiredSprites)
+                {
+                    var tex = Resources.Load<Texture2D>($"Sprites/{sk}");
+                    if (tex == null)
+                        throw new Exception($"VerifySceneRender FAIL: missing Sprite Sprites/{sk}");
+                }
+
+                // 7. Verify DE / AF / EN voice parity and Mathilda + Owley voice clips imported cleanly
                 string[] requiredVoiceKeys =
                 {
                     "welcome", "welcome_mathilda", "rose_2", "rose_2_mathilda",
@@ -578,7 +641,7 @@ namespace Schloss.Editor
                     }
                 }
 
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), dollhouseModels={requiredModels.Length}, sprites={requiredSprites.Length}, voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
             }
             finally
             {

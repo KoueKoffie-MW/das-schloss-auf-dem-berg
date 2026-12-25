@@ -30,6 +30,26 @@ namespace Schloss
         private Sprite _iconDownSprite;
         private Sprite _iconSlideSprite;
         private Sprite _iconBridgeSprite;
+        private Sprite _iconFlower;
+        private Sprite _iconRainbow;
+        private Sprite _iconCastle;
+        private Sprite _iconDress;
+        private Sprite _iconWand;
+        private Sprite _iconSpin;
+        private Sprite _iconDoor;
+        private Sprite _iconSun;
+        private Sprite _iconSunset;
+        private Sprite _iconMoon;
+        private Sprite _iconSpeakerOn;
+        private Sprite _iconSpeakerOff;
+        private Sprite _iconGear;
+        private Sprite _iconStar;
+        private Sprite _iconCrown;
+        private Sprite _iconTeacup;
+        private Sprite _iconBed;
+        private Sprite _iconNext;
+        private Sprite _iconCheck;
+        private Sprite _iconClose;
 
         private class ToyBtnEntry
         {
@@ -58,8 +78,11 @@ namespace Schloss
         private Transform _wardrobeGrid;
         private GameObject _parentModal;
         private GameObject _dollhouseModal;
-        private Image _dollRoomBg;
-        private Transform _dollToysRow;
+        private readonly Dictionary<DollhouseRoom, Image> _dollTabImgs = new Dictionary<DollhouseRoom, Image>();
+        private GameObject _celebrationModal;
+        private Image _celebrationHeroImg;
+        private Image _celebrationNextIcon;
+        private DioramaId _celebratedIsland;
         private GameObject _dressBanner;
         private Image _dressBannerImg;
         private float _dressBannerTimer;
@@ -71,8 +94,8 @@ namespace Schloss
         private readonly Dictionary<DioramaId, Button> _zoneBtns = new Dictionary<DioramaId, Button>();
         private readonly Dictionary<DioramaId, GameObject> _zoneStars = new Dictionary<DioramaId, GameObject>();
         private Button _enterCastleBtn;
-        private Text _timeBtnLabel;
-        private Text _muteBtnLabel;
+        private Image _timeBtnIcon;
+        private Image _muteBtnIcon;
         private Image _parentRing;
         private Text _freeRoamLabel;
         private readonly Dictionary<VoiceLang, Button> _langBtns = new Dictionary<VoiceLang, Button>();
@@ -119,6 +142,26 @@ namespace Schloss
             _iconDownSprite   = Palette.MakeArrowIconSprite(false);
             _iconSlideSprite  = Palette.MakeSlideIconSprite();
             _iconBridgeSprite = Palette.MakeBridgeIconSprite();
+            _iconFlower       = Palette.MakeFlowerIconSprite();
+            _iconRainbow      = Palette.MakeRainbowIconSprite();
+            _iconCastle       = Palette.MakeCastleIconSprite();
+            _iconDress        = Palette.MakeDressIconSprite();
+            _iconWand         = Palette.MakeWandIconSprite();
+            _iconSpin         = Palette.MakeSpinIconSprite();
+            _iconDoor         = Palette.MakeDoorIconSprite();
+            _iconSun          = Palette.MakeSunIconSprite();
+            _iconSunset       = Palette.MakeSunsetIconSprite();
+            _iconMoon         = Palette.MakeMoonIconSprite();
+            _iconSpeakerOn    = Palette.MakeSpeakerIconSprite(false);
+            _iconSpeakerOff   = Palette.MakeSpeakerIconSprite(true);
+            _iconGear         = Palette.MakeGearIconSprite();
+            _iconStar         = Palette.MakeStarIconSprite();
+            _iconCrown        = Palette.MakeCrownIconSprite();
+            _iconTeacup       = Palette.MakeTeacupIconSprite();
+            _iconBed          = Palette.MakeBedIconSprite();
+            _iconNext         = Palette.MakeNextArrowIconSprite();
+            _iconCheck        = Palette.MakeCheckIconSprite();
+            _iconClose        = Palette.MakeCloseIconSprite();
 
             var canvasGo = new GameObject("SchlossHudCanvas");
             canvasGo.transform.SetParent(transform, false);
@@ -138,12 +181,14 @@ namespace Schloss
             BuildParentModal(canvasGo.transform);
             BuildDollhouseModal(canvasGo.transform);
             BuildDressBanner(canvasGo.transform);
+            BuildCelebrationModal(canvasGo.transform);
 
             if (_game != null)
             {
                 _game.OnHudUpdated += ApplySnapshot;
                 _game.OnOutfitUnlocked += ShowDressBanner;
                 _game.OnOpenDollhouse += OpenDollhouse;
+                _game.OnIslandCompleted += ShowCelebration;
                 ApplySnapshot(_game.GetSnapshot());
             }
         }
@@ -298,8 +343,9 @@ namespace Schloss
 
             var dPill = MakeImage("DressPill", _hudSafeArea, _pillSprite, Palette.PureWhite, true);
             SetRect(dPill.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(382f, -44f), new Vector2(216f, 56f));
-            var dIcon = MakeText("DressLabel", dPill.transform, "D", 22, Palette.UiPinkDeep, FontStyle.Bold);
-            SetRect(dIcon.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(28f, 0f), new Vector2(30f, 30f));
+            var dIcon = MakeImage("DressIcon", dPill.transform, _iconDress, Palette.UiPinkDeep, false);
+            dIcon.preserveAspect = true;
+            SetRect(dIcon.rectTransform, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), new Vector2(30f, 0f), new Vector2(28f, 28f));
 
             _dressPips.Clear();
             for (int i = 0; i < DioramaLevels.AllOutfits.Length; i++)
@@ -309,33 +355,32 @@ namespace Schloss
                 _dressPips.Add(p);
             }
 
-            // Top-Right: 3 Island buttons + Time + Mute + 2s Parent Gate
-            var (idList, shortLabels) = (
-                new[] { DioramaId.RoseFountain, DioramaId.RainbowElevator, DioramaId.CastleTower },
-                new[] { "I", "II", "III" }
-            );
+            // Top-Right: 3 Zero-Reading Island Icon Buttons + Sun/Moon + Speaker + 2s Parent Gear
+            DioramaId[] idList = { DioramaId.RoseFountain, DioramaId.RainbowElevator, DioramaId.CastleTower };
+            Sprite[] zoneIcons = { _iconFlower, _iconRainbow, _iconCastle };
             for (int i = 0; i < 3; i++)
             {
                 var captured = idList[i];
-                var btn = MakeButton("Zone_" + captured, _hudSafeArea, _circleSprite, shortLabels[i], 22, Palette.UiPinkDeep, () => _game?.SwitchDiorama(captured));
+                var btn = MakeIconButton("Zone_" + captured, _hudSafeArea, _circleSprite, zoneIcons[i], 34f, Palette.UiPinkDeep, () => _game?.SwitchDiorama(captured));
                 float xOff = -(400f - i * 68f);
                 SetRect(btn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(xOff, -44f), new Vector2(58f, 58f));
-                var star = MakeText("Star_" + captured, btn.transform, "*", 20, Palette.GoldAccent, FontStyle.Bold);
-                SetRect(star.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-8f, -8f), new Vector2(22f, 22f));
+                var star = MakeImage("Star_" + captured, btn.transform, _iconStar, Palette.GoldAccent, false);
+                star.raycastTarget = false;
+                SetRect(star.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-6f, -6f), new Vector2(22f, 22f));
                 star.gameObject.SetActive(false);
                 _zoneBtns[captured] = btn;
                 _zoneStars[captured] = star.gameObject;
             }
 
-            var timeBtn = MakeButton("TimeBtn", _hudSafeArea, _circleSprite, "Day", 16, Palette.UiInk, () => _game?.CycleTimeOfDay());
+            var timeBtn = MakeIconButton("TimeBtn", _hudSafeArea, _circleSprite, _iconSun, 32f, Palette.UiInk, () => _game?.CycleTimeOfDay());
             SetRect(timeBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-180f, -44f), new Vector2(58f, 58f));
-            _timeBtnLabel = timeBtn.GetComponentInChildren<Text>();
+            _timeBtnIcon = timeBtn.transform.Find("Icon").GetComponent<Image>();
 
-            var muteBtn = MakeButton("MuteBtn", _hudSafeArea, _circleSprite, "On", 16, Palette.UiInk, () => _game?.ToggleMute());
+            var muteBtn = MakeIconButton("MuteBtn", _hudSafeArea, _circleSprite, _iconSpeakerOn, 32f, Palette.UiInk, () => _game?.ToggleMute());
             SetRect(muteBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-112f, -44f), new Vector2(58f, 58f));
-            _muteBtnLabel = muteBtn.GetComponentInChildren<Text>();
+            _muteBtnIcon = muteBtn.transform.Find("Icon").GetComponent<Image>();
 
-            var parentBtn = MakeButton("ParentBtn", _hudSafeArea, _circleSprite, "Set", 15, Palette.UiInk, () => { });
+            var parentBtn = MakeIconButton("ParentBtn", _hudSafeArea, _circleSprite, _iconGear, 32f, Palette.UiInk, () => { });
             SetRect(parentBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-44f, -44f), new Vector2(58f, 58f));
             _parentRing = MakeImage("HoldRing", parentBtn.transform, _circlePinkSprite, Palette.UiPinkDeep, false);
             _parentRing.type = Image.Type.Filled;
@@ -354,18 +399,18 @@ namespace Schloss
             var rotR = MakeButton("RotateRightBtn", _hudSafeArea, _circlePinkSprite, ">", 30, Palette.UiPinkDeep, () => _game?.RotateCamera(1));
             SetRect(rotR.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(138f, 52f), new Vector2(72f, 72f));
 
-            // Bottom-Right: Enter Castle, Wardrobe, Hint, Twirl
-            _enterCastleBtn = MakeButton("EnterCastleBtn", _hudSafeArea, _circleGoldSprite, "Door", 16, Palette.UiInk, () => _game?.RequestEnterCastle());
+            // Bottom-Right: Zero-Reading Icon Actions (Door, Dress, Wand Hint, Spin)
+            _enterCastleBtn = MakeIconButton("EnterCastleBtn", _hudSafeArea, _circleGoldSprite, _iconDoor, 36f, Palette.UiInk, () => _game?.RequestEnterCastle());
             SetRect(_enterCastleBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-286f, 52f), new Vector2(68f, 68f));
             _enterCastleBtn.gameObject.SetActive(false);
 
-            var wardBtn = MakeButton("WardrobeBtn", _hudSafeArea, _circleSprite, "Dress", 15, Palette.UiPinkDeep, OpenWardrobe);
+            var wardBtn = MakeIconButton("WardrobeBtn", _hudSafeArea, _circleSprite, _iconDress, 36f, Palette.UiPinkDeep, OpenWardrobe);
             SetRect(wardBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-206f, 52f), new Vector2(68f, 68f));
 
-            var hintBtn = MakeButton("HintBtn", _hudSafeArea, _circleSprite, "Hint", 16, Palette.UiInk, () => _game?.SummonFairyHint());
+            var hintBtn = MakeIconButton("HintBtn", _hudSafeArea, _circleSprite, _iconWand, 36f, Palette.UiInk, () => _game?.SummonFairyHint());
             SetRect(hintBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-128f, 52f), new Vector2(68f, 68f));
 
-            var twirlBtn = MakeButton("TwirlBtn", _hudSafeArea, _btnPinkSprite, "Spin", 17, Palette.PureWhite, () => _game?.TriggerTwirl());
+            var twirlBtn = MakeIconButton("TwirlBtn", _hudSafeArea, _btnPinkSprite, _iconSpin, 38f, Palette.PureWhite, () => _game?.TriggerTwirl());
             SetRect(twirlBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-50f, 52f), new Vector2(68f, 68f));
 
             // Bottom-Center: Dedicated Color-Coded Mechanism Control Dock (Slide Blocks, Elevators, Rainbow Bridges)
@@ -428,7 +473,7 @@ namespace Schloss
                 _wardHeroImgs[captured] = wb.GetComponent<Image>();
             }
 
-            var close = MakeButton("CloseBtn", card.transform, _circlePinkSprite, "X", 22, Palette.UiPinkDeep, CloseModals);
+            var close = MakeIconButton("CloseBtn", card.transform, _circlePinkSprite, _iconClose, 26f, Palette.UiPinkDeep, CloseModals);
             SetRect(close.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-42f, -42f), new Vector2(54f, 54f));
 
             var gridGo = new GameObject("Grid");
@@ -499,33 +544,91 @@ namespace Schloss
 
         private void BuildDollhouseModal(Transform root)
         {
-            _dollhouseModal = MakePanel("DollhouseModal", root, Palette.UiPinkSoft);
-            Stretch(_dollhouseModal.GetComponent<RectTransform>());
+            // Transparent HUD overlay sitting over the live 3D Cutaway Castle Dollhouse!
+            _dollhouseModal = new GameObject("DollhouseOverlay");
+            _dollhouseModal.transform.SetParent(root, false);
+            Stretch(_dollhouseModal.AddComponent<RectTransform>());
             _dollhouseModal.SetActive(false);
 
-            _dollRoomBg = MakeImage("RoomBg", _dollhouseModal.transform, LoadSprite("room_salon"), Palette.PureWhite, false);
-            _dollRoomBg.preserveAspect = true;
-            Stretch(_dollRoomBg.rectTransform);
-
-            // Top room tabs
+            // Top-Center: 3 icon room tabs (Crown=Salon, Teacup=Tea Party, Bed=Bedroom)
             DollhouseRoom[] rooms = { DollhouseRoom.Salon, DollhouseRoom.Tea, DollhouseRoom.Bedroom };
-            string[] rLabels = { "Salon", "Tea Party", "Bedroom" };
+            Sprite[] rIcons = { _iconCrown, _iconTeacup, _iconBed };
+            _dollTabImgs.Clear();
             for (int i = 0; i < 3; i++)
             {
                 var captured = rooms[i];
-                var b = MakeButton("Room_" + captured, _dollhouseModal.transform, _pillSprite, rLabels[i], 20, Palette.UiPinkDeep, () => SetDollhouseRoom(captured));
-                SetRect(b.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-180f + i * 180f, -42f), new Vector2(156f, 54f));
+                var b = MakeIconButton("Room_" + captured, _dollhouseModal.transform, _circleSprite, rIcons[i], 38f, Palette.UiPinkDeep, () => SetDollhouseRoom(captured));
+                SetRect(b.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-92f + i * 92f, -48f), new Vector2(68f, 68f));
+                _dollTabImgs[captured] = b.GetComponent<Image>();
             }
 
-            var exitBtn = MakeButton("ExitDollhouse", _dollhouseModal.transform, _circlePinkSprite, "X", 24, Palette.UiPinkDeep, CloseModals);
-            SetRect(exitBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-46f, -46f), new Vector2(60f, 60f));
+            // Top-Right: Dress button (change outfit inside the castle!) + Close button
+            var dressBtn = MakeIconButton("DollDressBtn", _dollhouseModal.transform, _circleSprite, _iconDress, 34f, Palette.UiPinkDeep, OpenWardrobe);
+            SetRect(dressBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-124f, -48f), new Vector2(62f, 62f));
 
-            var tray = MakeImage("ToyTray", _dollhouseModal.transform, _pillSprite, Palette.PureWhite, true);
-            SetRect(tray.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 66f), new Vector2(660f, 96f));
-            var hlg = tray.gameObject.AddComponent<HorizontalLayoutGroup>();
-            hlg.childAlignment = TextAnchor.MiddleCenter;
-            hlg.spacing = 24f;
-            _dollToysRow = tray.transform;
+            var exitBtn = MakeIconButton("ExitDollhouse", _dollhouseModal.transform, _circlePinkSprite, _iconClose, 30f, Palette.UiPinkDeep, CloseModals);
+            SetRect(exitBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -48f), new Vector2(62f, 62f));
+        }
+
+        private void BuildCelebrationModal(Transform root)
+        {
+            _celebrationModal = MakePanel("CelebrationModal", root, Palette.UiOverlayShade);
+            Stretch(_celebrationModal.GetComponent<RectTransform>());
+            _celebrationModal.SetActive(false);
+
+            var card = MakeImage("Card", _celebrationModal.transform, _cardSprite, Palette.PureWhite, true);
+            SetRect(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(480f, 380f));
+
+            var starL = MakeImage("StarL", card.transform, _iconStar, Palette.GoldAccent, false);
+            SetRect(starL.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-68f, -48f), new Vector2(36f, 36f));
+            var crownTop = MakeImage("CrownTop", card.transform, _iconCrown, Palette.GoldAccent, false);
+            SetRect(crownTop.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -46f), new Vector2(54f, 54f));
+            var starR = MakeImage("StarR", card.transform, _iconStar, Palette.GoldAccent, false);
+            SetRect(starR.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(68f, -48f), new Vector2(36f, 36f));
+
+            _celebrationHeroImg = MakeImage("HeroPortrait", card.transform, null, Palette.PureWhite, false);
+            _celebrationHeroImg.preserveAspect = true;
+            SetRect(_celebrationHeroImg.rectTransform, new Vector2(0.5f, 0.54f), new Vector2(0.5f, 0.54f), Vector2.zero, new Vector2(188f, 188f));
+
+            // Big icon-driven Next Island / Enter Castle button
+            var nextBtn = MakeButton("NextIslandBtn", card.transform, _btnPinkSprite, "", 16, Palette.PureWhite, () =>
+            {
+                _celebrationModal.SetActive(false);
+                if (_game != null) _game.ModalOpen = false;
+                if (_celebratedIsland == DioramaId.RoseFountain) _game?.SwitchDiorama(DioramaId.RainbowElevator);
+                else if (_celebratedIsland == DioramaId.RainbowElevator) _game?.SwitchDiorama(DioramaId.CastleTower);
+                else _game?.RequestEnterCastle();
+            });
+            SetRect(nextBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), new Vector2(-46f, 0f), new Vector2(170f, 68f));
+            _celebrationNextIcon = MakeImage("DestIcon", nextBtn.transform, _iconRainbow, Palette.PureWhite, false);
+            _celebrationNextIcon.preserveAspect = true;
+            _celebrationNextIcon.raycastTarget = false;
+            SetRect(_celebrationNextIcon.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-24f, 0f), new Vector2(40f, 40f));
+            var arrowIcon = MakeImage("ArrowIcon", nextBtn.transform, _iconNext, Palette.PureWhite, false);
+            arrowIcon.preserveAspect = true;
+            arrowIcon.raycastTarget = false;
+            SetRect(arrowIcon.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(30f, 0f), new Vector2(36f, 36f));
+
+            // Keep exploring checkmark button
+            var stayBtn = MakeIconButton("StayBtn", card.transform, _circleSprite, _iconCheck, 34f, Palette.UiPinkDeep, () =>
+            {
+                _celebrationModal.SetActive(false);
+                if (_game != null) _game.ModalOpen = false;
+            });
+            SetRect(stayBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), new Vector2(96f, 0f), new Vector2(68f, 68f));
+        }
+
+        private void ShowCelebration(DioramaId id)
+        {
+            _celebratedIsland = id;
+            if (_celebrationModal == null) return;
+            string prefix = (_game != null && _game.SelectedHero == HeroId.Mathilda) ? "mathilda_" : "ansunet_";
+            var outfit = _game != null ? _game.GetSnapshot().equippedOutfit : OutfitId.crown_gown;
+            _celebrationHeroImg.sprite = LoadSprite(prefix + outfit) ?? LoadSprite(prefix + "starter");
+            if (_celebrationNextIcon != null)
+                _celebrationNextIcon.sprite = id == DioramaId.RoseFountain ? _iconRainbow : id == DioramaId.RainbowElevator ? _iconCastle : _iconDoor;
+            _celebrationModal.SetActive(true);
+            if (_game != null) _game.ModalOpen = true;
         }
 
         private void BuildDressBanner(Transform root)
@@ -581,71 +684,42 @@ namespace Schloss
 
         private void OpenDollhouse()
         {
+            if (_hudPanel != null) _hudPanel.SetActive(false);
+            if (_celebrationModal != null) _celebrationModal.SetActive(false);
             _dollhouseModal.SetActive(true);
-            _game?.SetDollhouseOpen(true);
-            SetDollhouseRoom(DollhouseRoom.Salon);
+            _game?.SetDollhouseOpen(true, DollhouseRoom.Salon);
+            UpdateDollTabVisuals(DollhouseRoom.Salon);
             _game?.Audio?.PlayVoice("castle_inside", true);
         }
 
         private void SetDollhouseRoom(DollhouseRoom room)
         {
             _dollRoom = room;
-            string bg = room == DollhouseRoom.Salon ? "room_salon" : room == DollhouseRoom.Tea ? "room_tea" : "room_bedroom";
-            _dollRoomBg.sprite = LoadSprite(bg);
+            _game?.SwitchDollhouseRoom(room);
+            UpdateDollTabVisuals(room);
+        }
 
-            for (int i = _dollToysRow.childCount - 1; i >= 0; i--)
-                Destroy(_dollToysRow.GetChild(i).gameObject);
-
-            bool isMathilda = _game != null && _game.SelectedHero == HeroId.Mathilda;
-            string compSprite = isMathilda ? "owley_owl" : "hobbi_bunny";
-            string compVoice = isMathilda ? "owley" : "hobbi";
-            string heroDoll = isMathilda ? "mathilda_crown_gown" : "ansunet_crown_gown";
-            string[] toys;
-            string[] voices;
-            if (room == DollhouseRoom.Salon)
-            {
-                toys = new[] { "doll_crown", heroDoll, "rose_collectible", compSprite };
-                voices = new[] { "dress_twirl", "dress_found", "rose_1", compVoice };
-            }
-            else if (room == DollhouseRoom.Tea)
-            {
-                toys = new[] { "doll_cupcake", "doll_teapot", "doll_strawberry", compSprite };
-                voices = new[] { "eat_cupcake", "pour_tea", "eat_cupcake", isMathilda ? "owley_2" : "hobbi_2" };
-            }
-            else
-            {
-                toys = new[] { "doll_blanket", isMathilda ? "owley_owl" : "hobbi_bunny_hop", "doll_frog", "doll_crown" };
-                voices = new[] { "tuck_bed", compVoice, "frog_ribbit", "day_night" };
-            }
-
-            for (int i = 0; i < toys.Length; i++)
-            {
-                string vk = voices[i];
-                var btn = MakeButton("Toy_" + toys[i], _dollToysRow, _circlePinkSprite, "", 14, Palette.UiInk, () =>
-                {
-                    if (vk == "owley" || vk == "owley_2" || vk == "owl") _game?.Audio?.PlayOwlHoot();
-                    else _game?.Audio?.PlayChime("dress");
-                    _game?.Audio?.PlayVoice(vk, true);
-                });
-                var le = btn.gameObject.AddComponent<LayoutElement>();
-                le.preferredWidth = 74f;
-                le.preferredHeight = 74f;
-                var img = MakeImage("Icon", btn.transform, LoadSprite(toys[i]), Palette.PureWhite, false);
-                img.preserveAspect = true;
-                Stretch(img.rectTransform, 8f);
-            }
+        private void UpdateDollTabVisuals(DollhouseRoom activeRoom)
+        {
+            foreach (var kv in _dollTabImgs)
+                if (kv.Value != null) kv.Value.sprite = kv.Key == activeRoom ? _circlePinkSprite : _circleSprite;
         }
 
         private void CloseModals()
         {
-            _wardrobeModal.SetActive(false);
-            _parentModal.SetActive(false);
-            _dollhouseModal.SetActive(false);
-            if (_game != null)
+            bool wasInDollhouse = _dollhouseModal != null && _dollhouseModal.activeSelf;
+            if (_wardrobeModal != null) _wardrobeModal.SetActive(false);
+            if (_parentModal != null) _parentModal.SetActive(false);
+            if (_celebrationModal != null) _celebrationModal.SetActive(false);
+            if (_game != null) _game.ModalOpen = false;
+            // Closing Wardrobe while inside Dollhouse keeps the player inside the Dollhouse!
+            if (wasInDollhouse && _game != null && _game.DollhouseOpen)
             {
-                _game.ModalOpen = false;
-                _game.SetDollhouseOpen(false);
+                return;
             }
+            if (_dollhouseModal != null) _dollhouseModal.SetActive(false);
+            if (_hudPanel != null && (_splashPanel == null || !_splashPanel.activeSelf)) _hudPanel.SetActive(true);
+            if (_game != null) _game.SetDollhouseOpen(false);
         }
 
         private void ShowDressBanner(OutfitId id)
@@ -677,10 +751,10 @@ namespace Schloss
 
             if (_enterCastleBtn != null)
                 _enterCastleBtn.gameObject.SetActive(snap.currentDiorama == DioramaId.CastleTower);
-            if (_timeBtnLabel != null)
-                _timeBtnLabel.text = snap.timeOfDay == TimeOfDay.Morning ? "Day" : snap.timeOfDay == TimeOfDay.Sunset ? "Sun" : "Night";
-            if (_muteBtnLabel != null)
-                _muteBtnLabel.text = snap.muted ? "Off" : "On";
+            if (_timeBtnIcon != null)
+                _timeBtnIcon.sprite = snap.timeOfDay == TimeOfDay.Morning ? _iconSun : snap.timeOfDay == TimeOfDay.Sunset ? _iconSunset : _iconMoon;
+            if (_muteBtnIcon != null)
+                _muteBtnIcon.sprite = snap.muted ? _iconSpeakerOff : _iconSpeakerOn;
 
             if (_freeRoamLabel != null)
                 _freeRoamLabel.text = snap.freeRoam ? "Free-Roam Mode: On" : "Free-Roam Mode: Off";
@@ -816,6 +890,8 @@ namespace Schloss
         {
             EnsureBuilt();
             if (_hudPanel != null) _hudPanel.SetActive(false);
+            if (_dollhouseModal != null) _dollhouseModal.SetActive(false);
+            if (_celebrationModal != null) _celebrationModal.SetActive(false);
             if (_splashPanel != null) _splashPanel.SetActive(true);
             if (_canvas != null && cam != null)
             {
@@ -825,6 +901,51 @@ namespace Schloss
             }
             RefreshHeroSelectors();
             Canvas.ForceUpdateCanvases();
+        }
+
+        /// <summary>Shows the transparent 3D Dollhouse overlay briefly for offline RenderTexture verification.</summary>
+        public void PreviewShowDollhouseHudForCapture(Camera cam, DollhouseRoom room)
+        {
+            EnsureBuilt();
+            if (_splashPanel != null) _splashPanel.SetActive(false);
+            if (_hudPanel != null) _hudPanel.SetActive(false);
+            if (_celebrationModal != null) _celebrationModal.SetActive(false);
+            if (_dollhouseModal != null) _dollhouseModal.SetActive(true);
+            UpdateDollTabVisuals(room);
+            if (_canvas != null && cam != null)
+            {
+                _canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                _canvas.worldCamera = cam;
+                _canvas.planeDistance = 1f;
+            }
+            Canvas.ForceUpdateCanvases();
+        }
+
+        /// <summary>Shows the Crown Completion Celebration card briefly for offline RenderTexture verification.</summary>
+        public void PreviewShowCelebrationForCapture(Camera cam, DioramaId id)
+        {
+            EnsureBuilt();
+            if (_splashPanel != null) _splashPanel.SetActive(false);
+            if (_dollhouseModal != null) _dollhouseModal.SetActive(false);
+            if (_hudPanel != null) _hudPanel.SetActive(true);
+            ShowCelebration(id);
+            if (_canvas != null && cam != null)
+            {
+                _canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                _canvas.worldCamera = cam;
+                _canvas.planeDistance = 1f;
+            }
+            Canvas.ForceUpdateCanvases();
+        }
+
+        private Button MakeIconButton(string name, Transform parent, Sprite bg, Sprite icon, float iconSize, Color iconTint, Action onClick)
+        {
+            var btn = MakeButton(name, parent, bg, "", 14, iconTint, onClick);
+            var img = MakeImage("Icon", btn.transform, icon, iconTint, false);
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            SetRect(img.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(iconSize, iconSize));
+            return btn;
         }
 
         // --- UI Helpers ---

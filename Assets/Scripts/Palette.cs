@@ -11,31 +11,31 @@ namespace Schloss
     /// </summary>
     public static class Palette
     {
-        public static readonly Color GrassLight     = Hex("#9BE283");
-        public static readonly Color GrassDark      = Hex("#79C96C");
-        public static readonly Color FlowerPink     = Hex("#FF85C0");
-        public static readonly Color FlowerRose     = Hex("#FF6FB5");
-        public static readonly Color FlowerSoft     = Hex("#FF9AD5");
-        public static readonly Color FlowerCream    = Hex("#FFF6FA");
-        public static readonly Color CobbleBase     = Hex("#EBD0B8");
-        public static readonly Color CobbleStoneA   = Hex("#FFF3E8");
-        public static readonly Color CobbleStoneB   = Hex("#FBE5D8");
-        public static readonly Color CobbleStroke   = Hex("#BA8670");
-        public static readonly Color CourtyardCream = Hex("#FFF3F8");
-        public static readonly Color CourtyardBlush = Hex("#F9CFE1");
-        public static readonly Color CrystalA       = Hex("#EADCFF");
-        public static readonly Color CrystalB       = Hex("#C9B2FF");
-        public static readonly Color CrystalPink    = Hex("#FFD4F0");
-        public static readonly Color CarpetRose     = Hex("#FF63A5");
-        public static readonly Color CarpetInner    = Hex("#FF85BA");
-        public static readonly Color WaterLight     = Hex("#6ED4F8");
-        public static readonly Color WaterDeep      = Hex("#4AB8EA");
+        public static readonly Color GrassLight     = Hex("#80D468");
+        public static readonly Color GrassDark      = Hex("#55AE4C");
+        public static readonly Color FlowerPink     = Hex("#FF72B6");
+        public static readonly Color FlowerRose     = Hex("#F0529F");
+        public static readonly Color FlowerSoft     = Hex("#FF92D0");
+        public static readonly Color FlowerCream    = Hex("#FFF4FA");
+        public static readonly Color CobbleBase     = Hex("#D9B294");
+        public static readonly Color CobbleStoneA   = Hex("#F7E3D0");
+        public static readonly Color CobbleStoneB   = Hex("#ECD0BA");
+        public static readonly Color CobbleStroke   = Hex("#9C6852");
+        public static readonly Color CourtyardCream = Hex("#F2DCE6");
+        public static readonly Color CourtyardBlush = Hex("#E6B5CB");
+        public static readonly Color CrystalA       = Hex("#D7C2FA");
+        public static readonly Color CrystalB       = Hex("#B596F2");
+        public static readonly Color CrystalPink    = Hex("#FFC2E9");
+        public static readonly Color CarpetRose     = Hex("#EC4899");
+        public static readonly Color CarpetInner    = Hex("#FF70B2");
+        public static readonly Color WaterLight     = Hex("#58C6F5");
+        public static readonly Color WaterDeep      = Hex("#36A3DC");
         public static readonly Color WaterFoam      = Hex("#EBFBFF");
 
-        public static readonly Color CliffRose      = Hex("#F2C3D3");
-        public static readonly Color CliffAccent    = Hex("#E5AEC2");
-        public static readonly Color CliffPlinth    = Hex("#DE9DB5");
-        public static readonly Color StepMarble     = Hex("#FFE3F1");
+        public static readonly Color CliffRose      = Hex("#DC98B2");
+        public static readonly Color CliffAccent    = Hex("#C9809D");
+        public static readonly Color CliffPlinth    = Hex("#BC7191");
+        public static readonly Color StepMarble     = Hex("#F2C9DD");
         public static readonly Color SoilMound      = Hex("#C88C6E");
         public static readonly Color StemGreen      = Hex("#58B86F");
 
@@ -53,10 +53,10 @@ namespace Schloss
         public static readonly Color BlockLavender  = Hex("#D4A5FF");
         public static readonly Color BlockGold      = Hex("#FFD166");
 
-        public static readonly Color SkyMorning     = Hex("#CCEEFF");
-        public static readonly Color FogMorning     = Hex("#E7F5FF");
-        public static readonly Color SunMorning     = Hex("#FFF2DC");
-        public static readonly Color HemiGroundMorn = Hex("#E69DB8");
+        public static readonly Color SkyMorning     = Hex("#AEE0FF");
+        public static readonly Color FogMorning     = Hex("#D4EDFF");
+        public static readonly Color SunMorning     = Hex("#FFF0D4");
+        public static readonly Color HemiGroundMorn = Hex("#B86F90");
 
         public static readonly Color SkySunset      = Hex("#FFC9B8");
         public static readonly Color FogSunset      = Hex("#FFD7CB");
@@ -518,5 +518,254 @@ namespace Schloss
             }
             return FinishIconSprite(px, size);
         }
+
+        private static Sprite MakeIcon(System.Func<Vector2, float> sdf, float halfWidth = 3.2f, float outline = 1.6f)
+        {
+            const int S = 64;
+            var px = new Color[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    float d = sdf(new Vector2(x + 0.5f, y + 0.5f));
+                    px[y * S + x] = ShadeIconPixel(d, halfWidth, outline);
+                }
+            }
+            return FinishIconSprite(px, S);
+        }
+
+        private static Sprite MakeSolidIcon(System.Func<Vector2, float> sdf, float outline = 1.8f)
+        {
+            const int S = 64;
+            var px = new Color[S * S];
+            for (int y = 0; y < S; y++)
+            {
+                for (int x = 0; x < S; x++)
+                {
+                    float d = sdf(new Vector2(x + 0.5f, y + 0.5f));
+                    float fillA = Mathf.Clamp01((0.8f - d) / 1.4f);
+                    float outA = Mathf.Clamp01((outline + 0.8f - d) / 1.4f);
+                    if (outA <= 0f) { px[y * S + x] = new Color(0f, 0f, 0f, 0f); continue; }
+                    Color oCol = new Color(UiInk.r, UiInk.g, UiInk.b, 0.35f * outA);
+                    px[y * S + x] = Color.Lerp(oCol, PureWhite, fillA);
+                }
+            }
+            return FinishIconSprite(px, S);
+        }
+
+        private static float SdCircle(Vector2 p, Vector2 c, float r) => Vector2.Distance(p, c) - r;
+        private static float SdBox(Vector2 p, Vector2 c, Vector2 half)
+        {
+            Vector2 d = new Vector2(Mathf.Abs(p.x - c.x) - half.x, Mathf.Abs(p.y - c.y) - half.y);
+            return new Vector2(Mathf.Max(d.x, 0f), Mathf.Max(d.y, 0f)).magnitude + Mathf.Min(Mathf.Max(d.x, d.y), 0f);
+        }
+
+        public static Sprite MakeFlowerIconSprite() => MakeSolidIcon(p =>
+        {
+            float d = SdCircle(p, new Vector2(32f, 32f), 7f);
+            for (int i = 0; i < 5; i++)
+            {
+                float a = (i / 5f) * Mathf.PI * 2f + Mathf.PI * 0.5f;
+                Vector2 c = new Vector2(32f + Mathf.Cos(a) * 14f, 32f + Mathf.Sin(a) * 14f);
+                d = Mathf.Min(d, SdCircle(p, c, 9.2f));
+            }
+            return d;
+        });
+
+        public static Sprite MakeRainbowIconSprite() => MakeIcon(p =>
+        {
+            Vector2 c = new Vector2(32f, 18f);
+            if (p.y < 17f) return 99f;
+            float r = Vector2.Distance(p, c);
+            return Mathf.Min(Mathf.Abs(r - 24f), Mathf.Min(Mathf.Abs(r - 16f), Mathf.Abs(r - 8f)));
+        }, 2.9f, 1.3f);
+
+        public static Sprite MakeCastleIconSprite() => MakeSolidIcon(p =>
+        {
+            float d = SdBox(p, new Vector2(32f, 22f), new Vector2(18f, 13f));
+            d = Mathf.Min(d, SdBox(p, new Vector2(16f, 28f), new Vector2(6f, 18f)));
+            d = Mathf.Min(d, SdBox(p, new Vector2(48f, 28f), new Vector2(6f, 18f)));
+            d = Mathf.Min(d, SdBox(p, new Vector2(32f, 32f), new Vector2(7f, 18f)));
+            // Roof triangles approximated via tapered boxes
+            if (p.y >= 44f && p.y <= 56f)
+            {
+                float t = 1f - (p.y - 44f) / 12f;
+                d = Mathf.Min(d, Mathf.Abs(p.x - 32f) - 9f * t);
+            }
+            if (p.y >= 42f && p.y <= 52f)
+            {
+                float t = 1f - (p.y - 42f) / 10f;
+                d = Mathf.Min(d, Mathf.Abs(p.x - 16f) - 7.5f * t);
+                d = Mathf.Min(d, Mathf.Abs(p.x - 48f) - 7.5f * t);
+            }
+            // Arch doorway cutout
+            float door = Mathf.Min(SdBox(p, new Vector2(32f, 15f), new Vector2(5.5f, 6.5f)), SdCircle(p, new Vector2(32f, 21f), 5.5f));
+            return Mathf.Max(d, -door);
+        }, 1.5f);
+
+        public static Sprite MakeDressIconSprite() => MakeSolidIcon(p =>
+        {
+            float bodice = SdBox(p, new Vector2(32f, 44f), new Vector2(8.5f, 7f));
+            float neck = SdCircle(p, new Vector2(32f, 52f), 5.5f);
+            float d = Mathf.Max(bodice, -neck);
+            float skirt = 99f;
+            if (p.y >= 11f && p.y <= 40f)
+            {
+                float t = (40f - p.y) / 29f;
+                float hw = Mathf.Lerp(7.5f, 21f, t);
+                skirt = Mathf.Abs(p.x - 32f) - hw;
+            }
+            return Mathf.Min(d, skirt);
+        });
+
+        public static Sprite MakeWandIconSprite() => MakeSolidIcon(p =>
+        {
+            float stick = SdSegment(p, new Vector2(14f, 14f), new Vector2(40f, 40f)) - 3.6f;
+            Vector2 sc = new Vector2(43f, 43f);
+            Vector2 q = p - sc;
+            float ang = Mathf.Atan2(q.y, q.x) - Mathf.PI * 0.5f;
+            float sector = Mathf.Repeat(ang + Mathf.PI / 5f, Mathf.PI * 0.4f) - Mathf.PI / 5f;
+            float sr = Mathf.Lerp(14f, 6.2f, Mathf.Abs(sector) / (Mathf.PI / 5f));
+            float star = q.magnitude - sr;
+            return Mathf.Min(stick, star);
+        });
+
+        public static Sprite MakeSpinIconSprite() => MakeIcon(p =>
+        {
+            Vector2 c = new Vector2(32f, 32f);
+            Vector2 q = p - c;
+            float ang = Mathf.Atan2(q.y, q.x);
+            float arc = (ang > 0.3f && ang < 1.1f) ? 99f : Mathf.Abs(q.magnitude - 17f);
+            float ah1 = SdSegment(p, new Vector2(48f, 37f), new Vector2(42f, 47f));
+            float ah2 = SdSegment(p, new Vector2(48f, 37f), new Vector2(38f, 38f));
+            return Mathf.Min(arc, Mathf.Min(ah1, ah2));
+        }, 3.6f, 1.5f);
+
+        public static Sprite MakeDoorIconSprite() => MakeSolidIcon(p =>
+        {
+            float body = Mathf.Min(SdBox(p, new Vector2(32f, 26f), new Vector2(15f, 16f)), SdCircle(p, new Vector2(32f, 41f), 15f));
+            float knob = SdCircle(p, new Vector2(41f, 28f), 2.8f);
+            return Mathf.Max(body, -knob);
+        });
+
+        public static Sprite MakeSunIconSprite() => MakeSolidIcon(p =>
+        {
+            float d = SdCircle(p, new Vector2(32f, 32f), 11f);
+            for (int i = 0; i < 8; i++)
+            {
+                float a = (i / 8f) * Mathf.PI * 2f;
+                Vector2 a0 = new Vector2(32f + Mathf.Cos(a) * 16f, 32f + Mathf.Sin(a) * 16f);
+                Vector2 a1 = new Vector2(32f + Mathf.Cos(a) * 23f, 32f + Mathf.Sin(a) * 23f);
+                d = Mathf.Min(d, SdSegment(p, a0, a1) - 2.6f);
+            }
+            return d;
+        });
+
+        public static Sprite MakeSunsetIconSprite() => MakeSolidIcon(p =>
+        {
+            float sun = p.y >= 26f ? SdCircle(p, new Vector2(32f, 26f), 14f) : 99f;
+            float horizon = SdSegment(p, new Vector2(10f, 24f), new Vector2(54f, 24f)) - 2.8f;
+            float wave = SdSegment(p, new Vector2(18f, 16f), new Vector2(46f, 16f)) - 2.4f;
+            return Mathf.Min(sun, Mathf.Min(horizon, wave));
+        });
+
+        public static Sprite MakeMoonIconSprite() => MakeSolidIcon(p =>
+        {
+            float moon = Mathf.Max(SdCircle(p, new Vector2(30f, 32f), 18f), -SdCircle(p, new Vector2(40f, 37f), 15f));
+            float st = SdCircle(p, new Vector2(48f, 45f), 3.4f);
+            return Mathf.Min(moon, st);
+        });
+
+        public static Sprite MakeSpeakerIconSprite(bool muted) => MakeSolidIcon(p =>
+        {
+            float box = SdBox(p, new Vector2(20f, 32f), new Vector2(7f, 7f));
+            float cone = 99f;
+            if (p.x >= 20f && p.x <= 35f)
+            {
+                float t = (p.x - 20f) / 15f;
+                cone = Mathf.Abs(p.y - 32f) - Mathf.Lerp(7f, 16f, t);
+            }
+            float d = Mathf.Min(box, cone);
+            if (!muted)
+            {
+                float r = Vector2.Distance(p, new Vector2(32f, 32f));
+                if (p.x > 37f)
+                {
+                    d = Mathf.Min(d, Mathf.Abs(r - 11f) - 2.4f);
+                    d = Mathf.Min(d, Mathf.Abs(r - 19f) - 2.4f);
+                }
+            }
+            else
+            {
+                d = Mathf.Min(d, SdSegment(p, new Vector2(41f, 23f), new Vector2(54f, 41f)) - 2.7f);
+                d = Mathf.Min(d, SdSegment(p, new Vector2(41f, 41f), new Vector2(54f, 23f)) - 2.7f);
+            }
+            return d;
+        });
+
+        public static Sprite MakeGearIconSprite() => MakeSolidIcon(p =>
+        {
+            float d = SdCircle(p, new Vector2(32f, 32f), 15f);
+            for (int i = 0; i < 6; i++)
+            {
+                float a = (i / 6f) * Mathf.PI * 2f;
+                Vector2 c = new Vector2(32f + Mathf.Cos(a) * 16f, 32f + Mathf.Sin(a) * 16f);
+                d = Mathf.Min(d, SdCircle(p, c, 5.2f));
+            }
+            return Mathf.Max(d, -SdCircle(p, new Vector2(32f, 32f), 6.5f));
+        });
+
+        public static Sprite MakeStarIconSprite() => MakeSolidIcon(p =>
+        {
+            Vector2 q = p - new Vector2(32f, 32f);
+            float ang = Mathf.Atan2(q.y, q.x) - Mathf.PI * 0.5f;
+            float sector = Mathf.Repeat(ang + Mathf.PI / 5f, Mathf.PI * 0.4f) - Mathf.PI / 5f;
+            float r = Mathf.Lerp(21f, 9.5f, Mathf.Abs(sector) / (Mathf.PI / 5f));
+            return q.magnitude - r;
+        });
+
+        public static Sprite MakeCrownIconSprite() => MakeSolidIcon(p =>
+        {
+            float baseBar = SdBox(p, new Vector2(32f, 20f), new Vector2(20f, 6f));
+            float pL = SdSegment(p, new Vector2(14f, 24f), new Vector2(12f, 42f)) - 4.0f;
+            float pM = SdSegment(p, new Vector2(23f, 24f), new Vector2(32f, 47f)) - 4.2f;
+            float pM2 = SdSegment(p, new Vector2(41f, 24f), new Vector2(32f, 47f)) - 4.2f;
+            float pR = SdSegment(p, new Vector2(50f, 24f), new Vector2(52f, 42f)) - 4.0f;
+            float fill = SdBox(p, new Vector2(32f, 28f), new Vector2(16f, 6f));
+            float tips = Mathf.Min(SdCircle(p, new Vector2(12f, 44f), 4f), Mathf.Min(SdCircle(p, new Vector2(32f, 49f), 4.2f), SdCircle(p, new Vector2(52f, 44f), 4f)));
+            return Mathf.Min(Mathf.Min(baseBar, fill), Mathf.Min(Mathf.Min(pL, pR), Mathf.Min(Mathf.Min(pM, pM2), tips)));
+        });
+
+        public static Sprite MakeTeacupIconSprite() => MakeSolidIcon(p =>
+        {
+            float cup = SdBox(p, new Vector2(30f, 28f), new Vector2(13f, 11f));
+            float bowl = SdCircle(p, new Vector2(30f, 25f), 13.5f);
+            float cBody = p.y <= 39f ? Mathf.Min(cup, bowl) : 99f;
+            float handle = Mathf.Abs(Vector2.Distance(p, new Vector2(43f, 28f)) - 7.5f) - 2.6f;
+            float saucer = SdSegment(p, new Vector2(12f, 13f), new Vector2(48f, 13f)) - 3.0f;
+            float steam = SdSegment(p, new Vector2(25f, 44f), new Vector2(27f, 52f)) - 2.2f;
+            float steam2 = SdSegment(p, new Vector2(35f, 44f), new Vector2(37f, 52f)) - 2.2f;
+            return Mathf.Min(Mathf.Min(cBody, handle), Mathf.Min(saucer, Mathf.Min(steam, steam2)));
+        });
+
+        public static Sprite MakeBedIconSprite() => MakeSolidIcon(p =>
+        {
+            float frame = SdBox(p, new Vector2(32f, 22f), new Vector2(21f, 7f));
+            float head = SdBox(p, new Vector2(13f, 30f), new Vector2(4f, 15f));
+            float foot = SdBox(p, new Vector2(51f, 24f), new Vector2(4f, 9f));
+            float pillow = SdCircle(p, new Vector2(23f, 32f), 5.5f);
+            float blanket = SdBox(p, new Vector2(39f, 30f), new Vector2(11f, 4.5f));
+            return Mathf.Min(Mathf.Min(frame, Mathf.Min(head, foot)), Mathf.Min(pillow, blanket));
+        });
+
+        public static Sprite MakeNextArrowIconSprite() => MakeIcon(p =>
+            Mathf.Min(SdSegment(p, new Vector2(15f, 32f), new Vector2(47f, 32f)),
+            Mathf.Min(SdSegment(p, new Vector2(48f, 32f), new Vector2(34f, 46f)), SdSegment(p, new Vector2(48f, 32f), new Vector2(34f, 18f)))), 4.2f, 1.6f);
+
+        public static Sprite MakeCheckIconSprite() => MakeIcon(p =>
+            Mathf.Min(SdSegment(p, new Vector2(15f, 32f), new Vector2(27f, 19f)), SdSegment(p, new Vector2(27f, 19f), new Vector2(49f, 45f))), 4.4f, 1.6f);
+
+        public static Sprite MakeCloseIconSprite() => MakeIcon(p =>
+            Mathf.Min(SdSegment(p, new Vector2(18f, 18f), new Vector2(46f, 46f)), SdSegment(p, new Vector2(18f, 46f), new Vector2(46f, 18f))), 4.2f, 1.6f);
     }
 }

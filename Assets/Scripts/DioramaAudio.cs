@@ -64,6 +64,7 @@ namespace Schloss
 
         public void SetMusicForDiorama(DioramaId id)
         {
+            if (_musicSource == null) return;
             string key = id == DioramaId.RoseFountain ? "music_meadow"
                        : id == DioramaId.RainbowElevator ? "music_cliffs"
                        : "music_castle";
