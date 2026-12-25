@@ -70,8 +70,8 @@ namespace Schloss
         {
             if (id == DioramaId.CastleTower)
             {
-                _targetY = 2.65f;
-                _targetDistance = 18.6f;
+                _targetY = 3.55f;
+                _targetDistance = 24.0f;
             }
             else if (id == DioramaId.RainbowElevator)
             {

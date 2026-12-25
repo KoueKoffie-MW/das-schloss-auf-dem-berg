@@ -104,6 +104,27 @@ namespace Schloss
         private readonly Dictionary<string, PropRt> _props = new Dictionary<string, PropRt>();
         private readonly List<Light> _lanternLights = new List<Light>();
         private readonly List<Transform> _castleFlags = new List<Transform>();
+        private readonly List<Material> _castleWindowMats = new List<Material>();
+        private readonly List<Material> _castleDoorMats = new List<Material>();
+        private readonly List<Material> _castleFlagMats = new List<Material>();
+        private readonly List<Material> _castleClockMats = new List<Material>();
+        private readonly List<Light> _castleLanternLights = new List<Light>();
+        private Light _castlePortalLight;
+        private Light _castleSpireLight;
+        private Light _moonRimLight;
+        private Light _moonRimLeftLight;
+        private GameObject _moonGo;
+        private GameObject _moonHaloGo;
+        private Texture2D _moonGlowTex;
+        private GameObject _skyBackdrop;
+        private Renderer _skyBackdropRend;
+        private Material _skyMorningMat;
+        private Material _skySunsetMat;
+        private Material _skyStarlightMat;
+        private Texture2D _skyMorningTex;
+        private Texture2D _skySunsetTex;
+        private Texture2D _skyStarlightTex;
+        private Vector3 _castleWorldPos;
         private readonly List<BubbleRt> _bubbles = new List<BubbleRt>();
         private readonly List<DropRt> _drops = new List<DropRt>();
         private readonly List<ParticleRt> _particles = new List<ParticleRt>();
@@ -268,10 +289,26 @@ namespace Schloss
 
             _waterfallSheetMat = CloneTransparentUnlit(null, Palette.WaterLight, 0.72f, _sharedMaterials);
             _waterfallDropMat  = CloneTransparentUnlit(null, Palette.WaterFoam, 0.9f, _sharedMaterials);
-            _bubbleMat         = CloneTransparentUnlit(Palette.MakeBubbleTexture(), Palette.PureWhite, 0.95f, _sharedMaterials);
+            _bubbleMat         = CloneTransparentUnlit(Palette.MakeBubbleTexture(), Palette.PureWhite, 0.44f, _sharedMaterials);
             _shadowTex         = Palette.MakeShadowTexture();
             _shadowMat         = CloneTransparentUnlit(_shadowTex, Palette.PureWhite, 1f, _sharedMaterials);
             _skyMat            = RenderSettings.skybox;
+
+            // Rich 3-stop gradient sky backdrops for vivid figure-ground separation in Morning, Sunset & Starlight!
+            _skyMorningTex   = MakeSkyGradientTex(Palette.Hex("#5BB4F0"), Palette.Hex("#9AD4FA"), Palette.Hex("#E3F4FF"));
+            _skySunsetTex    = MakeSkyGradientTex(Palette.Hex("#2B2F70"), Palette.Hex("#A86488"), Palette.Hex("#FFBA6A"));
+            _skyStarlightTex = MakeSkyGradientTex(Palette.Hex("#1D2158"), Palette.Hex("#383F8C"), Palette.Hex("#6462A8"));
+            _skyMorningMat   = CloneTransparentUnlit(_skyMorningTex, Palette.PureWhite, 1f, _sharedMaterials);
+            _skySunsetMat    = CloneTransparentUnlit(_skySunsetTex, Palette.PureWhite, 1f, _sharedMaterials);
+            _skyStarlightMat = CloneTransparentUnlit(_skyStarlightTex, Palette.PureWhite, 1f, _sharedMaterials);
+            _skyBackdrop = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            _skyBackdrop.name = "SkyGradientBackdrop";
+            SafeDestroy(_skyBackdrop.GetComponent<Collider>());
+            _skyBackdrop.transform.SetParent(_islandRoot, false);
+            _skyBackdrop.transform.localScale = new Vector3(140f, 90f, 1f);
+            _skyBackdropRend = _skyBackdrop.GetComponent<Renderer>();
+            _skyBackdropRend.sharedMaterial = _skyMorningMat;
+            PositionSkyBackdrop();
         }
 
         private static void ClearMaterialBucket(List<Material> bucket)
@@ -458,24 +495,68 @@ namespace Schloss
 
         private void BuildStarfield()
         {
-            var starMat = CloneTransparentUnlit(null, Palette.StarTint, 0f, _sharedMaterials);
-            for (int i = 0; i < 60; i++)
+            var starMat = CloneTransparentUnlit(null, Palette.Hex("#FFF3C4"), 0f, _sharedMaterials);
+            for (int i = 0; i < 120; i++)
             {
-                var st = CreateShapeGO("Star_" + i, MeshHelper.Octahedron());
+                var st = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                st.name = "Star_" + i;
+                SafeDestroy(st.GetComponent<Collider>());
                 st.transform.SetParent(_starRoot, false);
-                float r = 24f + UnityEngine.Random.Range(0f, 18f);
+                float r = 28f + UnityEngine.Random.Range(0f, 16f);
                 float theta = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-                float phi = UnityEngine.Random.Range(0.15f, 1.15f);
+                float yDir = UnityEngine.Random.Range(-0.55f, 0.65f);
+                float horiz = Mathf.Sqrt(Mathf.Max(0.05f, 1f - yDir * yDir));
                 st.transform.position = new Vector3(
-                    Mathf.Cos(theta) * Mathf.Sin(phi) * r,
-                    9f + Mathf.Cos(phi) * r * 0.45f,
-                    Mathf.Sin(theta) * Mathf.Sin(phi) * r
+                    Mathf.Cos(theta) * horiz * r,
+                    yDir * r + 2.0f,
+                    Mathf.Sin(theta) * horiz * r
                 );
-                st.transform.localScale = Vector3.one * UnityEngine.Random.Range(0.18f, 0.36f);
+                st.transform.localScale = Vector3.one * UnityEngine.Random.Range(0.11f, 0.44f);
                 var rend = st.GetComponent<Renderer>();
                 rend.sharedMaterial = starMat;
                 _starRends.Add(rend);
             }
+
+            // Cool pale-blue back-edge moonlight rim lights separating dark roofs WITHOUT washing out the front!
+            var rimGo = new GameObject("MoonRimLight");
+            rimGo.transform.SetParent(_starRoot, false);
+            rimGo.transform.rotation = Quaternion.Euler(14f, 158f, 0f);
+            _moonRimLight = rimGo.AddComponent<Light>();
+            _moonRimLight.type = LightType.Directional;
+            _moonRimLight.color = Palette.Hex("#B8D0FF");
+            _moonRimLight.intensity = 0.95f;
+            _moonRimLight.shadows = LightShadows.None;
+            _moonRimLight.enabled = false;
+
+            var rimLeftGo = new GameObject("MoonRimLeftLight");
+            rimLeftGo.transform.SetParent(_starRoot, false);
+            rimLeftGo.transform.rotation = Quaternion.Euler(14f, -148f, 0f);
+            _moonRimLeftLight = rimLeftGo.AddComponent<Light>();
+            _moonRimLeftLight.type = LightType.Directional;
+            _moonRimLeftLight.color = Palette.Hex("#84A2EC");
+            _moonRimLeftLight.intensity = 0.52f;
+            _moonRimLeftLight.shadows = LightShadows.None;
+            _moonRimLeftLight.enabled = false;
+
+            // Cozy storybook glowing Moon with smooth radial-gradient halo quad (NO hard bullseye ring!)
+            _moonGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            _moonGo.name = "StarlightMoon";
+            SafeDestroy(_moonGo.GetComponent<Collider>());
+            _moonGo.transform.SetParent(_starRoot, false);
+            _moonGo.transform.position = new Vector3(-16.5f, 4.8f, -19.5f);
+            _moonGo.transform.localScale = Vector3.one * 2.9f;
+            _moonGo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.Hex("#FFF3C2"), 0.98f, _sharedMaterials);
+
+            _moonGlowTex = MakeMoonGlowTex(128);
+            _moonHaloGo = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            _moonHaloGo.name = "StarlightMoonHalo";
+            SafeDestroy(_moonHaloGo.GetComponent<Collider>());
+            _moonHaloGo.transform.SetParent(_starRoot, false);
+            _moonHaloGo.transform.position = new Vector3(-16.5f, 4.8f, -19.5f);
+            _moonHaloGo.transform.localScale = Vector3.one * 10.5f;
+            _moonHaloGo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(_moonGlowTex, Palette.PureWhite, 1f, _sharedMaterials);
+            _moonGo.SetActive(false);
+            _moonHaloGo.SetActive(false);
         }
 
         private GameObject LoadModelPrefab(string name)
@@ -531,7 +612,50 @@ namespace Schloss
                         if (tex == null) tex = sm.mainTexture;
                     }
 
-                    var mat = CloneLit(hasEmissive ? _baseLitEmissiveMat : _baseLitMat, baseCol, 0.36f, hasEmissive ? emCol : (Color?)null, hasEmissive ? 1.0f : 0f, bucket);
+                    float smooth = 0.36f;
+                    float metallic = 0f;
+                    if (mName.Contains("CastleGold")) { smooth = 0.78f; metallic = 0.84f; }
+                    else if (mName.Contains("castle_glass_tex")) { smooth = 0.62f; metallic = 0.04f; }
+                    else if (mName.Contains("CastleWindowGlass")) { smooth = 0.62f; metallic = 0.04f; }
+                    else if (mName.Contains("CastleFlagPink") || mName.Contains("castle_flag_tex")) { smooth = 0.32f; }
+                    else if (mName.Contains("castle_trim_tex")) { smooth = 0.44f; }
+                    else if (mName.Contains("castle_door_tex")) { smooth = 0.46f; metallic = 0.22f; }
+                    else if (mName.Contains("castle_roof_tex")) { smooth = 0.30f; }
+                    else if (mName.Contains("castle_stone_tex")) { smooth = 0.36f; }
+
+                    var mat = CloneLit(hasEmissive ? _baseLitEmissiveMat : _baseLitMat, baseCol, smooth, hasEmissive ? emCol : (Color?)null, hasEmissive ? 1.0f : 0f, bucket);
+                    if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+                    // Bind real tangent-space normal maps on satin-ceramic stonework, trim plaster & roof shingles!
+                    if (mName.Contains("castle_stone_tex"))
+                    {
+                        var nrm = LoadModelTex("castle_stone_nrm");
+                        if (nrm != null && mat.HasProperty("_BumpMap"))
+                        {
+                            mat.EnableKeyword("_NORMALMAP");
+                            mat.SetTexture("_BumpMap", nrm);
+                            if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 0.65f);
+                        }
+                    }
+                    else if (mName.Contains("castle_roof_tex"))
+                    {
+                        var nrm = LoadModelTex("castle_roof_nrm");
+                        if (nrm != null && mat.HasProperty("_BumpMap"))
+                        {
+                            mat.EnableKeyword("_NORMALMAP");
+                            mat.SetTexture("_BumpMap", nrm);
+                            if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 0.85f);
+                        }
+                    }
+                    else if (mName.Contains("castle_trim_tex"))
+                    {
+                        var nrm = LoadModelTex("castle_trim_nrm");
+                        if (nrm != null && mat.HasProperty("_BumpMap"))
+                        {
+                            mat.EnableKeyword("_NORMALMAP");
+                            mat.SetTexture("_BumpMap", nrm);
+                            if (mat.HasProperty("_BumpScale")) mat.SetFloat("_BumpScale", 0.18f);
+                        }
+                    }
                     mat.name = "Norm3D_" + mName;
                     if (tex != null)
                     {
@@ -572,6 +696,13 @@ namespace Schloss
 
         public Vector3 GetAnsunetWorldPosition() => _playerGroup != null ? _playerGroup.transform.position : Vector3.zero;
         public Vector3 GetHobbiWorldPosition() => _hobbiGroup != null ? _hobbiGroup.transform.position : Vector3.zero;
+        public Vector3 GetCastleWorldPosition() => _castleWorldPos;
+
+        public void PreviewSetTimeOfDay(TimeOfDay tod)
+        {
+            _timeOfDay = tod;
+            ApplyTimeOfDay(false);
+        }
 
         public void PreviewSetDioramaAndOutfit(DioramaId id, OutfitId outfit)
         {
@@ -1070,6 +1201,13 @@ namespace Schloss
             _props.Clear();
             _lanternLights.Clear();
             _castleFlags.Clear();
+            _castleWindowMats.Clear();
+            _castleDoorMats.Clear();
+            _castleFlagMats.Clear();
+            _castleClockMats.Clear();
+            _castleLanternLights.Clear();
+            _castlePortalLight = null;
+            _castleSpireLight = null;
             _drops.Clear();
         }
 
@@ -1446,8 +1584,8 @@ namespace Schloss
                 {
                     crown = CreateShapeGO("CrownGem", MeshHelper.Octahedron());
                     crown.transform.SetParent(_worldRoot, false);
-                    crown.transform.localPosition = wp + Vector3.up * 1.48f;
-                    crown.transform.localScale = Vector3.one * 0.36f;
+                    crown.transform.localPosition = wp + Vector3.up * 0.96f;
+                    crown.transform.localScale = Vector3.one * 0.24f;
                     crown.GetComponent<Renderer>().sharedMaterial = _goldMat;
                 }
             }
@@ -1532,8 +1670,8 @@ namespace Schloss
                 var light = lGo.AddComponent<Light>();
                 light.type = LightType.Point;
                 light.color = Palette.WandLight;
-                light.range = 4.6f;
-                light.intensity = 0.5f;
+                light.range = 3.0f;
+                light.intensity = 0.35f;
                 _lanternLights.Add(light);
             }
         }
@@ -1543,7 +1681,98 @@ namespace Schloss
             var castle = new GameObject("FairytalePinkCastle3D");
             castle.transform.SetParent(_worldRoot, false);
             castle.transform.localPosition = GridToWorld(cfg.x, cfg.z, cfg.elev);
+            _castleWorldPos = castle.transform.position;
 
+            var castlePrefab = LoadModelPrefab("castle_3d");
+            if (castlePrefab != null)
+            {
+                // Wrap FBX root in a Pivot child to avoid -90 deg X tip-over issues
+                var pivot = new GameObject("CastlePivot");
+                pivot.transform.SetParent(castle.transform, false);
+                var inst = Instantiate(castlePrefab, pivot.transform, false);
+                inst.name = "Castle3DVisual";
+                NormalizeModelMaterials(inst);
+
+                // Track sapphire-to-amber window panes & rosewood golden royal door for dynamic ToD glow
+                foreach (var rend in inst.GetComponentsInChildren<Renderer>(true))
+                {
+                    foreach (var m in rend.sharedMaterials)
+                    {
+                        if (m == null) continue;
+                        if ((m.name.Contains("castle_glass_tex") || m.name.Contains("CastleWindowGlass") || m.name.Contains("CastleWindowGlow")) && !_castleWindowMats.Contains(m))
+                            _castleWindowMats.Add(m);
+                        else if (m.name.Contains("castle_door_tex") && !_castleDoorMats.Contains(m))
+                            _castleDoorMats.Add(m);
+                        else if ((m.name.Contains("CastleFlagPink") || m.name.Contains("castle_flag_tex")) && !_castleFlagMats.Contains(m))
+                            _castleFlagMats.Add(m);
+                        else if (m.name.Contains("castle_clock_tex") && !_castleClockMats.Contains(m))
+                            _castleClockMats.Add(m);
+                    }
+                }
+
+                // Reparent each Flag_* mesh under a vertical-Y-aligned FlagPivot so pennants wave cleanly around the flagpole axis
+                var foundFlags = new List<Transform>();
+                foreach (var tr in inst.GetComponentsInChildren<Transform>(true))
+                {
+                    if (tr.name.StartsWith("Flag_", StringComparison.Ordinal))
+                        foundFlags.Add(tr);
+                }
+                foreach (var fl in foundFlags)
+                {
+                    var fp = new GameObject("FlagPivot_" + fl.name);
+                    fp.transform.SetParent(castle.transform, false);
+                    fp.transform.position = fl.position;
+                    fp.transform.localRotation = Quaternion.identity;
+                    fl.SetParent(fp.transform, true);
+                    _castleFlags.Add(fp.transform);
+                }
+
+                // Dedicated invisible trigger collider tightly covering ONLY the sculpted arched golden doorway
+                var gateHit = new GameObject("CastleGateTrigger");
+                gateHit.transform.SetParent(castle.transform, false);
+                gateHit.transform.localPosition = new Vector3(0f, 0.60f, 0.88f);
+                var box = gateHit.AddComponent<BoxCollider>();
+                box.size = new Vector3(0.86f, 1.18f, 0.48f);
+                gateHit.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.CastleGate, x = Mathf.RoundToInt(cfg.gateX), z = Mathf.RoundToInt(cfg.gateZ) };
+
+                // Twin warm amber entrance lantern point lights casting cozy glow pools onto door & arch!
+                foreach (var lx in new[] { -0.62f, 0.62f })
+                {
+                    var lg = new GameObject(lx < 0f ? "LanternLight_L" : "LanternLight_R");
+                    lg.transform.SetParent(castle.transform, false);
+                    lg.transform.localPosition = new Vector3(lx, 0.72f, 1.18f);
+                    var ll = lg.AddComponent<Light>();
+                    ll.type = LightType.Point;
+                    ll.color = Palette.Hex("#FFAC42");
+                    ll.range = 2.6f;
+                    ll.intensity = 0.10f;
+                    _castleLanternLights.Add(ll);
+                }
+
+                // Gentle low-step bounce light (never blows out the burgundy door!)
+                var fbxGateLight = new GameObject("GateLight");
+                fbxGateLight.transform.SetParent(castle.transform, false);
+                fbxGateLight.transform.localPosition = new Vector3(0f, 0.45f, 1.55f);
+                var fbxLight = fbxGateLight.AddComponent<Light>();
+                fbxLight.type = LightType.Point;
+                fbxLight.color = Palette.Hex("#FFB85C");
+                fbxLight.range = 3.2f;
+                fbxLight.intensity = 0.20f;
+                _castlePortalLight = fbxLight;
+
+                var sLight = new GameObject("SpireGlowLight");
+                sLight.transform.SetParent(castle.transform, false);
+                sLight.transform.localPosition = new Vector3(0f, 2.85f, 1.38f);
+                var sl = sLight.AddComponent<Light>();
+                sl.type = LightType.Point;
+                sl.color = Palette.Hex("#FFC870");
+                sl.range = 4.0f;
+                sl.intensity = 0.15f;
+                _castleSpireLight = sl;
+                return;
+            }
+
+            // Fallback primitive castle if FBX is somehow missing
             var wallMat = CloneLit(_cliffMat, Palette.CastleCream, 0.3f);
             var trimMat = CloneLit(_cliffMat, Palette.CastleTrim, 0.35f);
             var roofMat = CloneLit(_cliffMat, Palette.CastleRoof, 0.4f);
@@ -1705,6 +1934,56 @@ namespace Schloss
 
         // --- Lighting & Time of Day ---
 
+        private Texture2D MakeSkyGradientTex(Color topCol, Color midCol, Color botCol)
+        {
+            var tex = new Texture2D(2, 128, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            for (int y = 0; y < 128; y++)
+            {
+                float t = y / 127f;
+                Color c = t < 0.48f ? Color.Lerp(botCol, midCol, t / 0.48f) : Color.Lerp(midCol, topCol, (t - 0.48f) / 0.52f);
+                tex.SetPixel(0, y, c);
+                tex.SetPixel(1, y, c);
+            }
+            tex.Apply();
+            return tex;
+        }
+
+        private Texture2D MakeMoonGlowTex(int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = Mathf.Clamp01(1f - r);
+                    a = a * a * a * 0.62f; // ultra-soft cubic radial fade to 0.0
+                    tex.SetPixel(x, y, new Color(1f, 0.95f, 0.78f, a));
+                }
+            }
+            tex.Apply();
+            return tex;
+        }
+
+        public void PositionSkyBackdrop()
+        {
+            if (_skyBackdrop == null || _mainCam == null) return;
+            _skyBackdrop.transform.position = _mainCam.transform.position + _mainCam.transform.forward * 62f;
+            _skyBackdrop.transform.rotation = _mainCam.transform.rotation;
+            if (_moonHaloGo != null)
+            {
+                _moonHaloGo.transform.rotation = _mainCam.transform.rotation;
+                // Keep soft halo cleanly right behind the moon sphere from camera view
+                Vector3 toCam = (_mainCam.transform.position - _moonGo.transform.position).normalized;
+                _moonHaloGo.transform.position = _moonGo.transform.position - toCam * 0.5f;
+            }
+        }
+
         private void ApplyTimeOfDay(bool burst)
         {
             Color sky, fog, sunCol, hemiSky, hemiEq, hemiGround;
@@ -1712,27 +1991,29 @@ namespace Schloss
 
             if (_timeOfDay == TimeOfDay.Morning)
             {
-                sky = Palette.SkyMorning; fog = Palette.FogMorning;
-                sunCol = Palette.SunMorning; sunInt = 1.12f;
-                hemiSky = Palette.Hex("#B6DCFF"); hemiEq = Palette.Hex("#E8CEDC"); hemiGround = Palette.HemiGroundMorn;
-                wandInt = 0f; lanternInt = 0.35f; starAlpha = 0f;
+                sky = Palette.Hex("#9AD4FA"); fog = Palette.Hex("#C5E6FF");
+                sunCol = Palette.Hex("#FFF7E8"); sunInt = 1.12f;
+                hemiSky = Palette.Hex("#A8D4FF"); hemiEq = Palette.Hex("#DFC4D4"); hemiGround = Palette.Hex("#A86484");
+                wandInt = 0f; lanternInt = 0.15f; starAlpha = 0f;
                 if (_sunLight != null) _sunLight.transform.rotation = Quaternion.Euler(46f, -38f, 0f);
             }
             else if (_timeOfDay == TimeOfDay.Sunset)
             {
-                sky = Palette.SkySunset; fog = Palette.FogSunset;
-                sunCol = Palette.SunSunset; sunInt = 1.18f;
-                hemiSky = Palette.SkySunset; hemiEq = Palette.Hex("#E9BFD2"); hemiGround = Palette.HemiGroundSun;
-                wandInt = 0.9f; lanternInt = 1.4f; starAlpha = 0.35f;
-                if (_sunLight != null) _sunLight.transform.rotation = Quaternion.Euler(30f, 120f, 0f);
+                // Cool twilight-violet zenith vs warm golden grazing sun so pink masonry pops!
+                sky = Palette.Hex("#A86488"); fog = Palette.Hex("#C78398");
+                sunCol = Palette.Hex("#FFB868"); sunInt = 1.30f;
+                hemiSky = Palette.Hex("#9F7CB8"); hemiEq = Palette.Hex("#A26D96"); hemiGround = Palette.Hex("#5E345A");
+                wandInt = 0.55f; lanternInt = 0.36f; starAlpha = 0.40f;
+                if (_sunLight != null) _sunLight.transform.rotation = Quaternion.Euler(22f, -55f, 0f);
             }
             else
             {
-                sky = Palette.SkyStarlight; fog = Palette.FogStarlight;
-                sunCol = Palette.SunStarlight; sunInt = 0.72f;
-                hemiSky = Palette.HemiSkyStar; hemiEq = Palette.FogStarlight; hemiGround = Palette.HemiGroundStar;
-                wandInt = 4.6f; lanternInt = 2.6f; starAlpha = 0.95f;
-                if (_sunLight != null) _sunLight.transform.rotation = Quaternion.Euler(50f, 145f, 0f);
+                // Deeper cool-indigo Starlight shadows so glowing amber windows & lanterns become the focal magic!
+                sky = Palette.Hex("#201D52"); fog = Palette.Hex("#292462");
+                sunCol = Palette.Hex("#8A9CE8"); sunInt = 0.26f;
+                hemiSky = Palette.Hex("#2E346E"); hemiEq = Palette.Hex("#201E4A"); hemiGround = Palette.Hex("#141030");
+                wandInt = 0.55f; lanternInt = 0.44f; starAlpha = 1.0f;
+                if (_sunLight != null) _sunLight.transform.rotation = Quaternion.Euler(44f, -42f, 0f);
             }
 
             if (_mainCam != null)
@@ -1747,7 +2028,7 @@ namespace Schloss
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = fog;
-            RenderSettings.fogDensity = _timeOfDay == TimeOfDay.Morning ? 0.007f : (_timeOfDay == TimeOfDay.Sunset ? 0.008f : 0.009f);
+            RenderSettings.fogDensity = _timeOfDay == TimeOfDay.Morning ? 0.006f : (_timeOfDay == TimeOfDay.Sunset ? 0.007f : 0.0028f);
 
             if (_sunLight != null)
             {
@@ -1757,6 +2038,106 @@ namespace Schloss
             }
             if (_wandLight != null) _wandLight.intensity = wandInt;
             foreach (var l in _lanternLights) if (l != null) l.intensity = lanternInt;
+
+            float clInt = _timeOfDay == TimeOfDay.Morning ? 0.08f : (_timeOfDay == TimeOfDay.Sunset ? 0.38f : 0.78f);
+            foreach (var l in _castleLanternLights) if (l != null) l.intensity = clInt;
+
+            if (_castlePortalLight != null)
+                _castlePortalLight.intensity = _timeOfDay == TimeOfDay.Morning ? 0.12f : (_timeOfDay == TimeOfDay.Sunset ? 0.22f : 0.25f);
+            if (_castleSpireLight != null)
+                _castleSpireLight.intensity = _timeOfDay == TimeOfDay.Morning ? 0.08f : (_timeOfDay == TimeOfDay.Sunset ? 0.18f : 0.22f);
+            if (_moonRimLight != null)
+                _moonRimLight.enabled = _timeOfDay == TimeOfDay.Starlight;
+            if (_moonRimLeftLight != null)
+                _moonRimLeftLight.enabled = _timeOfDay == TimeOfDay.Starlight;
+
+            // Windows: daytime blue diamond-leaded glass -> cozy glowing radial hearth amber at Sunset/Starlight!
+            bool isGlassEmissive = _timeOfDay != TimeOfDay.Morning;
+            float winEmMul = _timeOfDay == TimeOfDay.Morning ? 0f : (_timeOfDay == TimeOfDay.Sunset ? 0.58f : 2.25f);
+            Texture2D dayGlassTex = LoadModelTex("castle_glass_tex");
+            Texture2D nightGlassTex = LoadModelTex("castle_glass_night_tex");
+            Color winEmCol = _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#FF962E") : Palette.Hex("#FFA230");
+            foreach (var m in _castleWindowMats)
+            {
+                if (m == null) continue;
+                bool isLanternBulb = m.name.Contains("CastleWindowGlow");
+                if (isLanternBulb)
+                {
+                    if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Palette.Hex("#FFD87A"));
+                    if (m.HasProperty("_Color")) m.SetColor("_Color", Palette.Hex("#FFD87A"));
+                    m.EnableKeyword("_EMISSION");
+                    float lb = _timeOfDay == TimeOfDay.Morning ? 0.55f : (_timeOfDay == TimeOfDay.Sunset ? 1.85f : 3.40f);
+                    if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Palette.Hex("#FFA828") * lb);
+                }
+                else
+                {
+                    Texture2D targetTex = isGlassEmissive && nightGlassTex != null ? nightGlassTex : dayGlassTex;
+                    if (targetTex != null)
+                    {
+                        if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", targetTex);
+                        if (m.HasProperty("_EmissionMap")) m.SetTexture("_EmissionMap", isGlassEmissive ? targetTex : null);
+                        m.mainTexture = targetTex;
+                    }
+                    if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Palette.PureWhite);
+                    if (m.HasProperty("_Color")) m.SetColor("_Color", Palette.PureWhite);
+                    if (isGlassEmissive)
+                    {
+                        m.EnableKeyword("_EMISSION");
+                        if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", winEmCol * winEmMul);
+                    }
+                    else
+                    {
+                        m.DisableKeyword("_EMISSION");
+                        if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Color.black);
+                    }
+                }
+            }
+            // Rich dark royal burgundy wood grain stays crisp at night; warm spill comes from lanterns!
+            float doorEmMul = _timeOfDay == TimeOfDay.Morning ? 0.0f : (_timeOfDay == TimeOfDay.Sunset ? 0.015f : 0.020f);
+            foreach (var m in _castleDoorMats)
+            {
+                if (m == null) continue;
+                if (doorEmMul > 0f)
+                {
+                    m.EnableKeyword("_EMISSION");
+                    if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Palette.Hex("#FFBF4D") * doorEmMul);
+                }
+                else m.DisableKeyword("_EMISSION");
+            }
+            // Gold-bordered silk flags catch a crisp subtle warm glint at dusk & night without neon blowout
+            Texture2D flagTex = LoadModelTex("castle_flag_tex");
+            float flagEmMul = _timeOfDay == TimeOfDay.Morning ? 0f : (_timeOfDay == TimeOfDay.Sunset ? 0.14f : 0.18f);
+            foreach (var m in _castleFlagMats)
+            {
+                if (m == null) continue;
+                if (flagEmMul > 0f)
+                {
+                    m.EnableKeyword("_EMISSION");
+                    if (m.HasProperty("_EmissionMap")) m.SetTexture("_EmissionMap", flagTex);
+                    if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Palette.Hex("#FFD6E8") * flagEmMul);
+                }
+                else
+                {
+                    if (m.HasProperty("_EmissionMap")) m.SetTexture("_EmissionMap", null);
+                    m.DisableKeyword("_EMISSION");
+                }
+            }
+            float clockEmMul = _timeOfDay == TimeOfDay.Starlight ? 1.15f : (_timeOfDay == TimeOfDay.Sunset ? 0.30f : 0.02f);
+            foreach (var m in _castleClockMats)
+            {
+                if (m == null) continue;
+                m.EnableKeyword("_EMISSION");
+                if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Palette.Hex("#FFE6A8") * clockEmMul);
+            }
+            if (_skyBackdropRend != null)
+            {
+                _skyBackdropRend.sharedMaterial = _timeOfDay == TimeOfDay.Morning ? _skyMorningMat
+                    : (_timeOfDay == TimeOfDay.Sunset ? _skySunsetMat : _skyStarlightMat);
+            }
+            PositionSkyBackdrop();
+            bool showMoon = _timeOfDay == TimeOfDay.Starlight;
+            if (_moonGo != null) _moonGo.SetActive(showMoon);
+            if (_moonHaloGo != null) _moonHaloGo.SetActive(showMoon);
             if (_starRends.Count > 0 && _starRends[0] != null)
             {
                 var mat = _starRends[0].sharedMaterial;
@@ -2609,6 +2990,7 @@ namespace Schloss
                 d.tr.localPosition = new Vector3(d.bx + ox, y, d.bz + oz);
             }
 
+            PositionSkyBackdrop();
             foreach (var c in _clouds)
             {
                 c.angle += dt * c.speed;
@@ -2903,6 +3285,10 @@ namespace Schloss
         }
         private void OnDestroy()
         {
+            SafeDestroy(_skyMorningTex);
+            SafeDestroy(_skySunsetTex);
+            SafeDestroy(_skyStarlightTex);
+            SafeDestroy(_moonGlowTex);
             ClearMaterialBucket(_worldMaterials);
             ClearMaterialBucket(_heroMaterials);
             ClearMaterialBucket(_sharedMaterials);

@@ -63,7 +63,7 @@ namespace Schloss.Editor
             return mat;
         }
 
-        private static void EnsureTemplateMaterials(out Material litOpaque, out Material litEmissive, out Material unlitTransparent, out Material unlitCutout)
+        private static void EnsureTemplateMaterials(out Material litOpaque, out Material litEmissive, out Material litNormal, out Material unlitTransparent, out Material unlitCutout)
         {
             const string matDir = "Assets/Resources/Materials";
             if (!Directory.Exists(matDir)) Directory.CreateDirectory(matDir);
@@ -89,6 +89,20 @@ namespace Schloss.Editor
                 m.EnableKeyword("_EMISSION");
                 m.SetColor("_EmissionColor", new Color(1f, 0.8f, 0.2f, 1f));
                 m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeIndirectEmission;
+                m.renderQueue = -1;
+            });
+
+            Texture2D sampleNormal = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/Models/Textures/castle_stone_nrm.png");
+            litNormal = CreateOrUpdateMaterial(matDir + "/BaseLitNormal.mat", "Universal Render Pipeline/Lit", m =>
+            {
+                m.SetFloat("_Surface", 0f);
+                m.SetFloat("_Smoothness", 0.28f);
+                m.SetColor("_BaseColor", Color.white);
+                m.SetTexture("_BaseMap", null);
+                m.DisableKeyword("_EMISSION");
+                m.EnableKeyword("_NORMALMAP");
+                if (sampleNormal != null && m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", sampleNormal);
+                if (m.HasProperty("_BumpScale")) m.SetFloat("_BumpScale", 0.9f);
                 m.renderQueue = -1;
             });
 
@@ -131,9 +145,12 @@ namespace Schloss.Editor
                     string assetPath = file.Replace('\\', '/');
                     var imp = AssetImporter.GetAtPath(assetPath) as TextureImporter;
                     if (imp == null) continue;
+                    bool isNormal = assetPath.EndsWith("_nrm.png", StringComparison.OrdinalIgnoreCase);
+                    TextureImporterType wantType = isNormal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+                    bool wantAlphaTrans = !isNormal;
                     bool changed = false;
-                    if (imp.textureType != TextureImporterType.Default) { imp.textureType = TextureImporterType.Default; changed = true; }
-                    if (imp.alphaIsTransparency != true) { imp.alphaIsTransparency = true; changed = true; }
+                    if (imp.textureType != wantType) { imp.textureType = wantType; changed = true; }
+                    if (imp.alphaIsTransparency != wantAlphaTrans) { imp.alphaIsTransparency = wantAlphaTrans; changed = true; }
                     if (imp.mipmapEnabled) { imp.mipmapEnabled = false; changed = true; }
                     if (imp.wrapMode != TextureWrapMode.Repeat) { imp.wrapMode = TextureWrapMode.Repeat; changed = true; }
                     if (imp.maxTextureSize != 512) { imp.maxTextureSize = 512; changed = true; }
@@ -239,7 +256,7 @@ namespace Schloss.Editor
             EditorUtility.SetDirty(profile);
 
             // Persist serialized URP template materials so shader stripping keeps all variants on Android.
-            EnsureTemplateMaterials(out var baseLitOpaque, out var baseLitEmissive, out var baseUnlitTransparent, out var baseUnlitCutout);
+            EnsureTemplateMaterials(out var baseLitOpaque, out var baseLitEmissive, out var baseLitNormal, out var baseUnlitTransparent, out var baseUnlitCutout);
             AssetDatabase.SaveAssets();
 
             // Procedural Skybox Material so no default skybox remains
@@ -302,7 +319,7 @@ namespace Schloss.Editor
             // Hidden ShaderPreloadAnchor so URP shader stripping keeps every template variant in Main.unity
             var anchor = new GameObject("ShaderPreloadAnchor");
             anchor.transform.position = new Vector3(0f, -120f, 0f);
-            var preloadMats = new[] { baseLitOpaque, baseLitEmissive, baseUnlitTransparent, baseUnlitCutout };
+            var preloadMats = new[] { baseLitOpaque, baseLitEmissive, baseLitNormal, baseUnlitTransparent, baseUnlitCutout };
             for (int i = 0; i < preloadMats.Length; i++)
             {
                 var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -594,9 +611,10 @@ namespace Schloss.Editor
 
                 ctrl.SetDollhouseOpen(false);
 
-                // 6. Verify 6 Dollhouse furniture FBXs and 16 kept sprites imported cleanly
+                // 6. Verify Castle 3D, 6 Dollhouse furniture FBXs, and 16 kept sprites imported cleanly
                 string[] requiredModels =
                 {
+                    "castle_3d",
                     "doll_throne_3d", "doll_mirror_3d", "doll_tea_table_3d",
                     "doll_tea_chair_3d", "doll_bed_3d", "doll_lamp_3d",
                 };
@@ -646,6 +664,105 @@ namespace Schloss.Editor
             finally
             {
                 // Reopen a clean empty scene without saving Main.unity so runtime objects never pollute the scene asset.
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+        }
+
+        public static void VerifyCastleRender()
+        {
+            ConfigureModels();
+            AssetDatabase.Refresh();
+
+            const string scenePath = "Assets/Scenes/Main.unity";
+            EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+
+            var ctrl = UnityEngine.Object.FindAnyObjectByType<DioramaGameController>();
+            if (ctrl == null) throw new Exception("VerifyCastleRender FAIL: DioramaGameController not found in Main.unity");
+            var cam = Camera.main;
+            if (cam == null) throw new Exception("VerifyCastleRender FAIL: Main Camera missing");
+            var camRig = cam.GetComponent<DioramaCameraRig>();
+
+            ctrl.EnsureInitialized();
+            if (Resources.Load<GameObject>("Models/castle_3d") == null)
+                throw new Exception("VerifyCastleRender FAIL: missing Models/castle_3d");
+
+            if (!Directory.Exists("Builds")) Directory.CreateDirectory("Builds");
+            const int w = 1280;
+            const int h = 720;
+
+            try
+            {
+                ctrl.PreviewSetHero(HeroId.Ansunet);
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.CastleTower, OutfitId.crown_gown);
+                ctrl.PreviewFaceCharactersFront();
+
+                // Verify CastleGate HitProxy collider is present
+                var castleGo = GameObject.Find("FairytalePinkCastle3D");
+                if (castleGo == null) throw new Exception("VerifyCastleRender FAIL: FairytalePinkCastle3D missing");
+                bool hasGate = false;
+                foreach (var hp in castleGo.GetComponentsInChildren<HitProxy>(true))
+                {
+                    if (hp.info.kind == HitKind.CastleGate && hp.GetComponent<Collider>() != null)
+                        hasGate = true;
+                }
+                if (!hasGate) throw new Exception("VerifyCastleRender FAIL: CastleGate HitProxy collider missing");
+
+                Vector3 cPos = ctrl.GetCastleWorldPosition();
+                Vector3 lookHero = cPos + new Vector3(0f, 2.85f, 0f);
+
+                // 1. Full Front 3/4 Hero Close-up (100% carpet-to-flag-tip with clean ~10% headroom!)
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Morning);
+                cam.transform.position = cPos + new Vector3(5.65f, 4.10f, 9.10f);
+                cam.transform.LookAt(lookHero);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_closeup_front34.png");
+
+                // 2. Straight-on Front Architectural Close-up (full height margin)
+                cam.transform.position = cPos + new Vector3(0f, 3.15f, 10.6f);
+                cam.transform.LookAt(lookHero);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_closeup_front.png");
+
+                // 3. Rear/Side 3/4 Close-up (Secret Rose Garden alcove & 360-degree craft, full height)
+                cam.transform.position = cPos + new Vector3(-5.85f, 3.95f, -8.95f);
+                cam.transform.LookAt(lookHero);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_closeup_back34.png");
+
+                // 3b. Tight low-angle Entrance + Balcony + Flowerbox + 3D Gold Door detail shot (clear of path lamp)
+                cam.transform.position = cPos + new Vector3(1.55f, 1.52f, 3.85f);
+                cam.transform.LookAt(cPos + new Vector3(0f, 1.18f, 0.35f));
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_closeup_door.png");
+
+                // 3c. Front 3/4 Starlight Close-up (full height, zero blowout & warm glowing hearth windows!)
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Starlight);
+                cam.transform.position = cPos + new Vector3(5.65f, 4.10f, 9.10f);
+                cam.transform.LookAt(lookHero);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_closeup_starlight.png");
+
+                // 4. Island III Full Framing — Morning
+                if (camRig != null) camRig.SnapImmediate();
+                else FrameOrbit(cam, Mathf.PI * 0.25f, 0.88f, 23.0f, 3.25f);
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Morning);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_morning.png");
+
+                // 5. Island III Full Framing — Sunset
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Sunset);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_sunset.png");
+
+                // 6. Island III Full Framing — Starlight
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Starlight);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_castle_starlight.png");
+
+                Debug.Log($"[SchlossSceneBuilder] VerifyCastleRender PASS: castlePos={cPos}, gateTrigger=OK, 8 PNGs written to Builds/.");
+            }
+            finally
+            {
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             }
         }

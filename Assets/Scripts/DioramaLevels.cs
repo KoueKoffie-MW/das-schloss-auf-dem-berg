@@ -329,11 +329,11 @@ namespace Schloss
             Set(g, 3, 1, TileKind.Void, 0);
             Set(g, 6, 1, TileKind.Void, 0);
 
-            // Back-Castle Secret Rose Garden (elev 3)
+            // Back-Castle Secret Rose Garden (elev 3) — clean open landing apron behind alcove
             Set(g, 3, 0, TileKind.Flower, 3);
-            Set(g, 4, 0, TileKind.Crystal, 3); // Chest #1 hidden directly behind castle!
-            Set(g, 5, 0, TileKind.Flower, 3);
-            Set(g, 6, 0, TileKind.Flower, 3);
+            Set(g, 4, 0, TileKind.Courtyard, 3);
+            Set(g, 5, 0, TileKind.Courtyard, 3);
+            Set(g, 6, 0, TileKind.Crystal, 3); // Chest #1 offset clear of rear garden door!
 
             // East Elevator upper landing (7,3) & lower courtyard landing (7,5)
             Set(g, 7, 3, TileKind.Cobble, 3);
@@ -382,17 +382,17 @@ namespace Schloss
             d.roses.Add(new RoseData { id = "ct_r4", x = 3, z = 4, elev = 2 });
             d.roses.Add(new RoseData { id = "ct_r5", x = 3, z = 3, elev = 3 });
             d.roses.Add(new RoseData { id = "ct_r6", x = 5, z = 0, elev = 3 });
-            d.roses.Add(new RoseData { id = "ct_r7", x = 6, z = 0, elev = 3 });
+            d.roses.Add(new RoseData { id = "ct_r7", x = 7, z = 5, elev = 1 });
             d.roses.Add(new RoseData { id = "ct_r8", x = 8, z = 1, elev = 3 });
 
-            d.chests.Add(new ChestData { id = "ct_chest_1", x = 4, z = 0, elev = 3, surprise = SurpriseKind.StarParty });
+            d.chests.Add(new ChestData { id = "ct_chest_1", x = 6, z = 0, elev = 3, surprise = SurpriseKind.StarParty });
             d.chests.Add(new ChestData { id = "ct_chest_2", x = 8, z = 2, elev = 3, surprise = SurpriseKind.BubbleBurst });
             d.chests.Add(new ChestData { id = "ct_chest_3", x = 1, z = 4, elev = 1, surprise = SurpriseKind.ButterflyBurst });
             d.chests.Add(new ChestData { id = "ct_crown", x = 6, z = 3, elev = 3, isCrownFinale = true, outfitId = OutfitId.crown_gown });
 
             d.creatures.Add(new CreatureData { id = "ct_uni", sprite = "unicorn_white", x = 2.2f, z = 6.1f, elev = 1, scale = 1.1f, voiceKey = "unicorn", isUnicorn = true });
-            d.creatures.Add(new CreatureData { id = "ct_fpink", sprite = "fairy_pink", x = 3.1f, z = 2.9f, elev = 3, scale = 0.9f, voiceKey = "fairy_hint", isFairy = true });
-            d.creatures.Add(new CreatureData { id = "ct_fmint", sprite = "fairy_mint", x = 6.2f, z = 2.4f, elev = 3, scale = 0.88f, voiceKey = "fairy_hint", isFairy = true });
+            d.creatures.Add(new CreatureData { id = "ct_fpink", sprite = "fairy_pink", x = 2.05f, z = 3.35f, elev = 3, scale = 0.85f, voiceKey = "fairy_hint", isFairy = true });
+            d.creatures.Add(new CreatureData { id = "ct_fmint", sprite = "fairy_mint", x = 7.25f, z = 2.85f, elev = 3, scale = 0.85f, voiceKey = "fairy_hint", isFairy = true });
             d.creatures.Add(new CreatureData { id = "ct_fawn", sprite = "animal_fawn", x = 7.2f, z = 8.6f, elev = 1, scale = 0.9f, voiceKey = "animal_fawn" });
             d.creatures.Add(new CreatureData { id = "ct_hedgehog", sprite = "animal_hedgehog", x = 5.5f, z = 0.2f, elev = 3, scale = 0.72f, voiceKey = "animal_hedgehog" });
 
@@ -401,7 +401,7 @@ namespace Schloss
             d.props.Add(new PropData { id = "ct_t2", kind = "tree_blossom", x = 7f, z = 9f, elev = 1, scale = 1.15f, blocksWalk = true });
             d.props.Add(new PropData { id = "ct_l1", kind = "decor_lantern", x = 3.5f, z = 6.4f, elev = 1, scale = 0.82f });
             d.props.Add(new PropData { id = "ct_l2", kind = "decor_lantern", x = 5.5f, z = 6.4f, elev = 1, scale = 0.82f });
-            d.props.Add(new PropData { id = "ct_l3", kind = "decor_lantern", x = 3.3f, z = 3.3f, elev = 3, scale = 0.8f });
+            d.props.Add(new PropData { id = "ct_l3", kind = "decor_lantern", x = 2.85f, z = 3.55f, elev = 3, scale = 0.8f });
             d.props.Add(new PropData { id = "ct_l4", kind = "decor_lantern", x = 5.7f, z = 3.3f, elev = 3, scale = 0.8f });
 
             d.waterfalls.Add(new WaterfallData { x = 1, z = 7, topElev = 1, face = RampDir.W });
