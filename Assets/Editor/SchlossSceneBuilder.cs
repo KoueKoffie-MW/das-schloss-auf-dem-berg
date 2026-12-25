@@ -555,33 +555,42 @@ namespace Schloss.Editor
                 else FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 13.4f, 1.55f);
                 RenderToPng(cam, w, h, "Builds/verify_island1_rose_fountain.png");
 
-                // 2. Tight close-up of 3D Ansunet (starter) & 3D Hobbi
+                // 2. Unobstructed close-up of 3D Ansunet (starter) & 3D Hobbi
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+                ctrl.PreviewFaceCharactersFront();
                 Vector3 aPos = ctrl.GetAnsunetWorldPosition();
                 Vector3 hPos = ctrl.GetHobbiWorldPosition();
                 Vector3 mid = (aPos + hPos) * 0.5f + Vector3.up * 0.68f;
-                cam.transform.position = mid + new Vector3(0.55f, 0.36f, 2.75f);
+                cam.transform.position = mid + new Vector3(0.15f, 0.28f, 2.75f);
                 cam.transform.LookAt(mid);
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, w, h, "Builds/verify_closeup_ansunet_hobbi.png");
 
                 // 2b. Tight close-up of 3D Ansunet in pleated Crown Gown & 3D Hobbi
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
                 ctrl.PreviewFaceCharactersFront();
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, w, h, "Builds/verify_closeup_crown_gown.png");
 
                 // 2c. Tight close-up of 3D Mathilda (starter) & 3D Owley (2-color yellow+red leopard owl)
                 ctrl.PreviewSetHero(HeroId.Mathilda);
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
                 ctrl.PreviewFaceCharactersFront();
                 Vector3 mPos = ctrl.GetAnsunetWorldPosition();
                 Vector3 oPos = ctrl.GetHobbiWorldPosition();
                 Vector3 midM = (mPos + oPos) * 0.5f + Vector3.up * 0.72f;
-                cam.transform.position = midM + new Vector3(0.55f, 0.34f, 2.75f);
+                cam.transform.position = midM + new Vector3(0.15f, 0.28f, 2.75f);
                 cam.transform.LookAt(midM);
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, w, h, "Builds/verify_closeup_mathilda_owley.png");
 
                 // 2d. Tight close-up of 3D Mathilda in pleated Crown Gown & 3D Owley
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
                 ctrl.PreviewFaceCharactersFront();
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, w, h, "Builds/verify_closeup_mathilda_crown.png");
 
                 // Switch back to Ansunet cleanly
@@ -595,6 +604,7 @@ namespace Schloss.Editor
                     throw new Exception($"VerifySceneRender FAIL: Island II expected 3 toys, got {snap2.toys?.Count ?? -1}");
                 if (camRig != null) camRig.SnapImmediate();
                 else FrameOrbit(cam, Mathf.PI * 0.22f, 0.88f, 15.2f, 2.0f);
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, w, h, "Builds/verify_island2_rainbow_elevator.png");
 
                 // 4. Island 3 - Castle Tower (crown gown) + clean 3D capture
@@ -605,6 +615,7 @@ namespace Schloss.Editor
                     throw new Exception($"VerifySceneRender FAIL: Island III expected 4 toys, got {snap3.toys?.Count ?? -1}");
                 if (camRig != null) camRig.SnapImmediate();
                 else FrameOrbit(cam, Mathf.PI * 0.20f, 0.88f, 16.6f, 2.45f);
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, w, h, "Builds/verify_island3_castle_tower.png");
 
                 // 5. Zero-reading HUD + ToyDock captures + Celebration card + Splash picker
@@ -809,6 +820,173 @@ namespace Schloss.Editor
                 RenderToPng(cam, w, h, "Builds/verify_castle_starlight.png");
 
                 Debug.Log($"[SchlossSceneBuilder] VerifyCastleRender PASS: castlePos={cPos}, gateTrigger=OK, 8 PNGs written to Builds/.");
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+        }
+
+        public static void VerifyCharactersAndFxRender()
+        {
+            ConfigureModels();
+            AssetDatabase.Refresh();
+            var scene = EditorSceneManager.OpenScene("Assets/Scenes/Main.unity", OpenSceneMode.Single);
+            var ctrl = UnityEngine.Object.FindAnyObjectByType<DioramaGameController>();
+            var cam = Camera.main;
+            if (ctrl == null || cam == null) throw new Exception("VerifyCharactersAndFxRender FAIL: missing controller/camera");
+
+            try
+            {
+                ctrl.EnsureInitialized();
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Morning);
+                const int w = 1280, h = 720;
+
+                // 1. Ansunet starter front + Hobbi
+                ctrl.PreviewSetHero(HeroId.Ansunet);
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 aPos = ctrl.GetAnsunetWorldPosition();
+                Vector3 lookA = aPos + new Vector3(0.18f, 0.72f, 0f);
+                cam.transform.position = lookA + new Vector3(0.05f, 0.14f, 2.55f);
+                cam.transform.LookAt(lookA);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i10_ansunet_starter_front.png");
+
+                // 2. Ansunet starter side 3/4 (clean unobstructed sightline past oak tree & lantern, full sneakers & headroom!)
+                ctrl.PreviewPlaceHero(3.45f, 7.25f, 1, 0.90f, 0.0f);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 sidePos = ctrl.GetAnsunetWorldPosition();
+                cam.transform.position = sidePos + new Vector3(-2.55f, 0.78f, -0.58f);
+                cam.transform.LookAt(sidePos + new Vector3(0.28f, 0.65f, 0.0f));
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i10_ansunet_starter_side.png");
+                // Restore hero placement for Crown shot
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+
+                // 3. Ansunet Crown Gown + Hobbi
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+                ctrl.PreviewFaceCharactersFront();
+                cam.transform.position = lookA + new Vector3(0.32f, 0.22f, 2.65f);
+                cam.transform.LookAt(lookA);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i10_ansunet_crown.png");
+
+                // 4. Mathilda starter front + Owley (check ShirtSleeveL/R & HairLongBack!)
+                ctrl.PreviewSetHero(HeroId.Mathilda);
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 mPos = ctrl.GetAnsunetWorldPosition();
+                Vector3 lookM = mPos + new Vector3(0.20f, 0.72f, 0f);
+                cam.transform.position = lookM + new Vector3(0.05f, 0.14f, 2.55f);
+                cam.transform.LookAt(lookM);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i10_mathilda_starter.png");
+
+                // 4b. Mathilda starter side 3/4 (clean unobstructed sightline past oak tree & lantern, full shoes & headroom!)
+                ctrl.PreviewPlaceHero(3.45f, 7.25f, 1, 0.90f, 0.0f);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 mSidePos = ctrl.GetAnsunetWorldPosition();
+                cam.transform.position = mSidePos + new Vector3(-2.55f, 0.78f, -0.58f);
+                cam.transform.LookAt(mSidePos + new Vector3(0.28f, 0.65f, 0.0f));
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i10_mathilda_starter_side.png");
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+
+                // 5. Mathilda Crown Gown + Owley
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+                ctrl.PreviewFaceCharactersFront();
+                cam.transform.position = lookM + new Vector3(0.32f, 0.22f, 2.65f);
+                cam.transform.LookAt(lookM);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i10_mathilda_crown.png");
+
+                // 6. Fairytale particle sprites showcase (Hearts, Sparkle Stars, Rose Petals, Water Drops)
+                ctrl.PreviewSetHero(HeroId.Ansunet);
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.fairy_tutu);
+                ctrl.PreviewPlaceHero(3.6f, 7.2f, 1);
+                ctrl.PreviewFaceCharactersFront();
+                Vector3 fxLook = ctrl.GetAnsunetWorldPosition() + Vector3.up * 1.38f;
+                cam.transform.position = fxLook + new Vector3(0.26f, 0.14f, 5.15f);
+                cam.transform.LookAt(fxLook);
+                ctrl.PositionSkyBackdrop();
+                ctrl.PreviewSpawnParticleShowcase();
+                ctrl.PreviewAdvanceEffects(0.18f);
+                RenderToPng(cam, w, h, "Builds/verify_i10_particles_showcase.png");
+
+                Debug.Log("[SchlossSceneBuilder] VerifyCharactersAndFxRender PASS: 7 PNGs written to Builds/.");
+            }
+            finally
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+        }
+
+        public static void VerifyWaterAndWaterfallRender()
+        {
+            ConfigureModels();
+            AssetDatabase.Refresh();
+            var scene = EditorSceneManager.OpenScene("Assets/Scenes/Main.unity", OpenSceneMode.Single);
+            var ctrl = UnityEngine.Object.FindAnyObjectByType<DioramaGameController>();
+            var cam = Camera.main;
+            var camRig = cam != null ? cam.GetComponent<DioramaCameraRig>() : null;
+            if (ctrl == null || cam == null) throw new Exception("VerifyWaterAndWaterfallRender FAIL: missing controller/camera");
+
+            try
+            {
+                ctrl.EnsureInitialized();
+                const int w = 1280, h = 720;
+
+                // 1 & 2. Island I animated water & double waterfall t0 vs t1 (advance AFTER camera lookAt so billboards face camera!)
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Morning);
+                Vector3 lookI1 = new Vector3(3.1f, 0.9f, 0.5f);
+                cam.transform.position = new Vector3(8.1f, 4.1f, 4.9f);
+                cam.transform.LookAt(lookI1);
+                ctrl.PreviewAdvanceEffects(0.45f);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i11_island1_water_t0.png");
+
+                ctrl.PreviewAdvanceEffects(0.75f);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i11_island1_water_t1.png");
+
+                // 3. Island II Rainbow Elevator real 3-tier sky waterfall (full unicorn, rainbow, trees & 3D mist!)
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RainbowElevator, OutfitId.unicorn_gown);
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Morning);
+                Vector3 lookI2 = new Vector3(-3.8f, 1.85f, -0.3f);
+                cam.transform.position = new Vector3(-15.2f, 5.1f, 7.2f);
+                cam.transform.LookAt(lookI2);
+                ctrl.PreviewAdvanceEffects(0.45f);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i11_island2_waterfall.png");
+
+                // 4, 5, 6. Island III river & waterfall — Morning, Sunset, Starlight (full castle spires & mist inside frame!)
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.CastleTower, OutfitId.crown_gown);
+                Vector3 lookI3 = new Vector3(0.4f, 2.05f, 1.5f);
+                cam.transform.position = new Vector3(10.8f, 6.8f, 15.8f);
+                cam.transform.LookAt(lookI3);
+
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Morning);
+                ctrl.PreviewAdvanceEffects(0.45f);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i11_island3_river_morning.png");
+
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Sunset);
+                ctrl.PreviewAdvanceEffects(0.35f);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i11_island3_river_sunset.png");
+
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Starlight);
+                ctrl.PreviewAdvanceEffects(0.35f);
+                ctrl.PositionSkyBackdrop();
+                RenderToPng(cam, w, h, "Builds/verify_i11_island3_river_starlight.png");
+
+                Debug.Log("[SchlossSceneBuilder] VerifyWaterAndWaterfallRender PASS: 6 PNGs written to Builds/.");
             }
             finally
             {

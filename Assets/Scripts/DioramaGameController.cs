@@ -69,7 +69,18 @@ namespace Schloss
         private Material _goldMat;
         private Material _cloudMat;
         private Material _waterfallSheetMat;
+        private Material _waterfallFoamMat;
         private Material _waterfallDropMat;
+        private Material _waterShimmerMat;
+        private Material _waterSkirtMat;
+        private Texture2D _waterBaseTex;
+        private Texture2D _waterShimmerTex;
+        private Texture2D _waterfallCascadeTex;
+        private Texture2D _waterfallFoamTex;
+        private Texture2D _splashRingTex;
+        private Texture2D _mistPuffTex;
+        private Texture2D _waterSideTex;
+        private float _fxSimTime;
         private Material _bubbleMat;
         private Texture2D _shadowTex;
         private Material _shadowMat;
@@ -117,6 +128,8 @@ namespace Schloss
         private Texture2D _skyStarlightTex;
         private Vector3 _castleWorldPos;
         private readonly List<DropRt> _drops = new List<DropRt>();
+        private readonly List<SplashRt> _splashes = new List<SplashRt>();
+        private readonly List<Material> _waterfallRunMats = new List<Material>();
         private readonly List<CloudRt> _clouds = new List<CloudRt>();
         private readonly List<Renderer> _starRends = new List<Renderer>();
 
@@ -273,14 +286,22 @@ namespace Schloss
             _goldMat        = CloneLit(_baseLitEmissiveMat, Palette.GoldAccent, 0.6f, Palette.GoldEmissive, 0.35f, _sharedMaterials);
             _cloudMat       = CloneLit(_baseLitMat, Palette.CloudWhite, 0.1f, null, 0f, _sharedMaterials);
 
+            _waterBaseTex        = Palette.MakeWaterBaseTexture(256);
+            _waterShimmerTex     = Palette.MakeWaterShimmerTexture(256);
+            _waterfallCascadeTex = Palette.MakeWaterfallCascadeTexture(256);
+            _waterfallFoamTex    = Palette.MakeWaterfallFoamTexture(256);
+            _splashRingTex       = Palette.MakeSplashRingTexture(128);
+            _mistPuffTex         = Palette.MakeMistPuffTexture(128);
+            _waterSideTex        = Palette.MakeWaterSideTexture(64);
+
             foreach (TileKind kind in Enum.GetValues(typeof(TileKind)))
             {
                 if (kind == TileKind.Void) continue;
-                var tex = Palette.MakeSquareTileTexture(kind);
+                var tex = kind == TileKind.Water ? _waterBaseTex : Palette.MakeSquareTileTexture(kind);
                 Material mat;
                 if (kind == TileKind.Water)
                 {
-                    mat = CloneTransparentUnlit(tex, Palette.PureWhite, 0.9f, _sharedMaterials);
+                    mat = CloneTransparentUnlit(tex, Palette.PureWhite, 0.90f, _sharedMaterials);
                 }
                 else
                 {
@@ -294,9 +315,21 @@ namespace Schloss
                 _tileMats[kind] = mat;
             }
 
-            _waterfallSheetMat = CloneTransparentUnlit(null, Palette.WaterLight, 0.72f, _sharedMaterials);
-            _waterfallDropMat  = CloneTransparentUnlit(null, Palette.WaterFoam, 0.9f, _sharedMaterials);
-            _bubbleMat         = CloneTransparentUnlit(Palette.MakeBubbleTexture(), Palette.PureWhite, 0.44f, _sharedMaterials);
+            _waterShimmerMat   = CloneTransparentUnlit(_waterShimmerTex, Palette.PureWhite, 0.58f, _sharedMaterials);
+            _waterSkirtMat     = CloneTransparentUnlit(_waterSideTex, Palette.WaterDeep, 0.90f, _sharedMaterials);
+            var wfShader = Resources.Load<Shader>("Shaders/SchlossWaterfall") ?? Shader.Find("Schloss/FairytaleWaterfall");
+            if (wfShader != null)
+            {
+                _waterfallSheetMat = new Material(wfShader) { name = "FairytaleWaterfallShaderMat" };
+                _sharedMaterials.Add(_waterfallSheetMat);
+            }
+            else
+            {
+                _waterfallSheetMat = CloneTransparentUnlit(_waterfallCascadeTex, Palette.PureWhite, 0.90f, _sharedMaterials);
+            }
+            _waterfallFoamMat  = CloneTransparentUnlit(_waterfallFoamTex, Palette.PureWhite, 0.85f, _sharedMaterials);
+            _waterfallDropMat  = CloneTransparentUnlit(null, Palette.WaterFoam, 0.44f, _sharedMaterials);
+            _bubbleMat         = CloneTransparentUnlit(Palette.MakeBubbleTexture(), Palette.PureWhite, 0.68f, _sharedMaterials);
             _shadowTex         = Palette.MakeShadowTexture();
             _shadowMat         = CloneTransparentUnlit(_shadowTex, Palette.PureWhite, 1f, _sharedMaterials);
             _skyMat            = RenderSettings.skybox;
@@ -1027,6 +1060,50 @@ namespace Schloss
             rt.go.transform.localPosition = GridToWorld(x, z, rt.def.elev);
         }
 
+        public void PreviewPlaceHero(float gx, float gz, int elev, float compDx = 0.90f, float compDz = 0.08f)
+        {
+            _px = gx;
+            _pz = gz;
+            _pElev = elev;
+            _hx = gx + compDx;
+            _hz = gz + compDz;
+            _hElev = elev;
+            _path.Clear();
+            UpdateCharacters(0f);
+        }
+
+        public void PreviewSpawnParticleShowcase()
+        {
+            if (_particles == null) _particles = new DioramaParticles(SafeDestroy);
+            _particles.ClearParticles();
+            Vector3 wp = GridToWorld(_px, _pz, _pElev);
+            // Four crisp, cleanly separated open-sky zones — comfortably inside frame with generous top sky margin!
+            _particles.SpawnBurst(_fxRoot, wp + new Vector3(1.18f, 1.72f, 0.25f), 6, Palette.ParticlePetals, (tex, col, alpha) => CloneTransparentUnlit(tex, col, alpha), ParticleKind.Petal);
+            _particles.SpawnBurst(_fxRoot, wp + new Vector3(-0.08f, 1.62f, 0.25f), 8, new[] { Palette.GoldAccent, Palette.PureWhite, Palette.BubbleGold }, (tex, col, alpha) => CloneTransparentUnlit(tex, col, alpha), ParticleKind.Sparkle);
+            _particles.SpawnBurst(_fxRoot, wp + new Vector3(-0.95f, 1.68f, 0.25f), 6, Palette.ParticleHearts, (tex, col, alpha) => CloneTransparentUnlit(tex, col, alpha), ParticleKind.Heart);
+            _particles.SpawnBurst(_fxRoot, wp + new Vector3(0.65f, 1.74f, 0.25f), 6, Palette.ParticleWater, (tex, col, alpha) => CloneTransparentUnlit(tex, col, alpha), ParticleKind.WaterDrop);
+            // Five crisp iridescent soap bubbles in open upper-left & upper-right sky
+            _particles.SpawnBubbleAt(_fxRoot, _bubbleMat, wp + new Vector3(-1.58f, 1.92f, 0.15f), 0.26f);
+            _particles.SpawnBubbleAt(_fxRoot, _bubbleMat, wp + new Vector3(-0.82f, 2.08f, 0.15f), 0.24f);
+            _particles.SpawnBubbleAt(_fxRoot, _bubbleMat, wp + new Vector3(1.55f, 1.95f, 0.15f), 0.28f);
+            _particles.SpawnBubbleAt(_fxRoot, _bubbleMat, wp + new Vector3(0.98f, 2.12f, 0.15f), 0.24f);
+            _particles.SpawnBubbleAt(_fxRoot, _bubbleMat, wp + new Vector3(0.20f, 2.08f, 0.15f), 0.26f);
+        }
+
+        public void PreviewAdvanceEffects(float simSeconds)
+        {
+            const float step = 0.04f;
+            int steps = Mathf.Max(1, Mathf.CeilToInt(simSeconds / step));
+            float dt = simSeconds / steps;
+            Quaternion camRot = _mainCam != null ? _mainCam.transform.rotation : Quaternion.identity;
+            for (int i = 0; i < steps; i++)
+            {
+                _fxSimTime += dt;
+                UpdateWaterAndWaterfalls(dt, _fxSimTime);
+                _particles?.Tick(dt, _fxSimTime, FaceCameraY, camRot);
+            }
+        }
+
         public HudSnapshot GetSnapshot()
         {
             if (_data == null)
@@ -1154,6 +1231,8 @@ namespace Schloss
             _castlePortalLight = null;
             _castleSpireLight = null;
             _drops.Clear();
+            _splashes.Clear();
+            _waterfallRunMats.Clear();
         }
 
         private void BuildDiorama(DioramaId id)
@@ -1167,14 +1246,20 @@ namespace Schloss
             var worldCtx = new DioramaWorldBuilder.WorldContext
             {
                 worldRoot = _worldRoot,
+                baseLitEmissiveMat = _baseLitEmissiveMat,
                 plinthMat = _plinthMat,
                 cliffMat = _cliffMat,
                 cliffAccentMat = _cliffAccentMat,
                 stepMat = _stepMat,
                 cloudMat = _cloudMat,
                 goldMat = _goldMat,
+                waterShimmerMat = _waterShimmerMat,
+                waterSkirtMat = _waterSkirtMat,
                 waterfallSheetMat = _waterfallSheetMat,
+                waterfallFoamMat = _waterfallFoamMat,
                 waterfallDropMat = _waterfallDropMat,
+                splashRingTex = _splashRingTex,
+                mistPuffTex = _mistPuffTex,
                 tileMats = _tileMats,
                 sharedMaterials = _sharedMaterials,
                 worldMaterials = _worldMaterials,
@@ -1194,6 +1279,8 @@ namespace Schloss
                 castleFlagMats = _castleFlagMats,
                 castleClockMats = _castleClockMats,
                 drops = _drops,
+                splashes = _splashes,
+                waterfallRunMats = _waterfallRunMats,
                 gridToWorld = GridToWorld,
                 cloneLit = (tpl, col, sm, em, emStr) => CloneLit(tpl, col, sm, em, emStr, _worldMaterials),
                 cloneTransparentUnlit = CloneTransparentUnlit,
@@ -1207,8 +1294,8 @@ namespace Schloss
             _castlePortalLight = worldCtx.castlePortalLight;
             _castleSpireLight = worldCtx.castleSpireLight;
 
-            // Soap Bubbles
-            for (int i = 0; i < 10; i++) SpawnBubble();
+            // Soap Bubbles (tiny delicate outer-sky iridescent accents)
+            for (int i = 0; i < 4; i++) SpawnBubble();
 
             // Place Ansunet & Hobbi at spawn
             int spElev = _data.cells[_data.spawn.y, _data.spawn.x].elev;
@@ -1276,7 +1363,7 @@ namespace Schloss
                 sky = Palette.Hex("#9AD4FA"); fog = Palette.Hex("#C5E6FF");
                 sunCol = Palette.Hex("#FFF7E8"); sunInt = 1.12f;
                 hemiSky = Palette.Hex("#A8D4FF"); hemiEq = Palette.Hex("#DFC4D4"); hemiGround = Palette.Hex("#A86484");
-                wandInt = 0f; lanternInt = 0.15f; starAlpha = 0f;
+                wandInt = 0f; lanternInt = 0.0f; starAlpha = 0f;
                 if (_sunLight != null) _sunLight.transform.rotation = Quaternion.Euler(46f, -38f, 0f);
             }
             else if (_timeOfDay == TimeOfDay.Sunset)
@@ -1317,6 +1404,8 @@ namespace Schloss
                 _sunLight.color = sunCol;
                 _sunLight.intensity = sunInt;
                 _sunLight.shadows = LightShadows.Soft;
+                _sunLight.shadowBias = 0.08f;
+                _sunLight.shadowNormalBias = 1.35f;
             }
             if (_wandLight != null) _wandLight.intensity = wandInt;
             foreach (var l in _lanternLights) if (l != null) l.intensity = lanternInt;
@@ -1415,6 +1504,83 @@ namespace Schloss
             {
                 _skyBackdropRend.sharedMaterial = _timeOfDay == TimeOfDay.Morning ? _skyMorningMat
                     : (_timeOfDay == TimeOfDay.Sunset ? _skySunsetMat : _skyStarlightMat);
+            }
+
+            // Issue #11: rich Morning, warm rose-peach Sunset, and soft moonlit Starlight across ALL water & 3D mist layers!
+            Color waterTint = _timeOfDay == TimeOfDay.Morning ? Palette.PureWhite
+                            : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#B4A4AC")
+                                                             : Palette.Hex("#4B6A94");
+            Color shimmerTint = _timeOfDay == TimeOfDay.Morning ? Palette.Hex("#EDFCFF")
+                              : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#F5C8AE")
+                                                               : Palette.Hex("#6C92C2");
+            Color skirtTint = _timeOfDay == TimeOfDay.Morning ? Palette.Hex("#2EAED2")
+                            : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#466078")
+                                                             : Palette.Hex("#223E68");
+            Color wfDeep = _timeOfDay == TimeOfDay.Morning ? Palette.Hex("#1CA4C6")
+                         : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#3B526E")
+                                                          : Palette.Hex("#163058");
+            Color wfShallow = _timeOfDay == TimeOfDay.Morning ? Palette.Hex("#54DAF0")
+                            : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#7C7D94")
+                                                             : Palette.Hex("#335A8C");
+            Color foamTint = _timeOfDay == TimeOfDay.Morning ? Palette.Hex("#F4FEFF")
+                           : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#F5CBB8")
+                                                            : Palette.Hex("#769AC8");
+            Color mistTint = _timeOfDay == TimeOfDay.Morning ? Palette.PureWhite
+                           : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#F8D4C2")
+                                                            : Palette.Hex("#8EA8DC");
+            Color mistEm = _timeOfDay == TimeOfDay.Morning ? Palette.Hex("#E8F6FF") * 0.22f
+                         : _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#F2B8A2") * 0.34f
+                                                          : Palette.Hex("#7A9AD4") * 0.52f;
+            float dropAlpha = _timeOfDay == TimeOfDay.Starlight ? 0.34f : (_timeOfDay == TimeOfDay.Sunset ? 0.36f : 0.40f);
+            float shimAlpha = _timeOfDay == TimeOfDay.Starlight ? 0.28f : 0.48f;
+            float wfAlpha = _timeOfDay == TimeOfDay.Starlight ? 0.88f : (_timeOfDay == TimeOfDay.Sunset ? 0.90f : 0.93f);
+            float mistAlpha = 1.0f;
+            if (_tileMats.TryGetValue(TileKind.Water, out var wMat) && wMat != null)
+            {
+                waterTint.a = 0.94f;
+                if (wMat.HasProperty("_BaseColor")) wMat.SetColor("_BaseColor", waterTint);
+            }
+            if (_waterSkirtMat != null)
+            {
+                skirtTint.a = 0.88f;
+                if (_waterSkirtMat.HasProperty("_BaseColor")) _waterSkirtMat.SetColor("_BaseColor", skirtTint);
+            }
+            if (_waterShimmerMat != null)
+            {
+                shimmerTint.a = shimAlpha;
+                if (_waterShimmerMat.HasProperty("_BaseColor")) _waterShimmerMat.SetColor("_BaseColor", shimmerTint);
+            }
+            if (_waterfallSheetMat != null)
+            {
+                if (_waterfallSheetMat.HasProperty("_DeepColor")) _waterfallSheetMat.SetColor("_DeepColor", wfDeep);
+                if (_waterfallSheetMat.HasProperty("_ShallowColor")) _waterfallSheetMat.SetColor("_ShallowColor", wfShallow);
+                if (_waterfallSheetMat.HasProperty("_FoamColor")) _waterfallSheetMat.SetColor("_FoamColor", foamTint);
+                if (_waterfallSheetMat.HasProperty("_AlphaScale")) _waterfallSheetMat.SetFloat("_AlphaScale", wfAlpha);
+            }
+            foreach (var rMat in _waterfallRunMats)
+            {
+                if (rMat == null) continue;
+                if (rMat.HasProperty("_DeepColor")) rMat.SetColor("_DeepColor", wfDeep);
+                if (rMat.HasProperty("_ShallowColor")) rMat.SetColor("_ShallowColor", wfShallow);
+                if (rMat.HasProperty("_FoamColor")) rMat.SetColor("_FoamColor", foamTint);
+                if (rMat.HasProperty("_AlphaScale")) rMat.SetFloat("_AlphaScale", wfAlpha);
+            }
+            if (_waterfallDropMat != null)
+            {
+                Color c = foamTint; c.a = dropAlpha;
+                if (_waterfallDropMat.HasProperty("_BaseColor")) _waterfallDropMat.SetColor("_BaseColor", c);
+            }
+            foreach (var sp in _splashes)
+            {
+                if (sp == null) continue;
+                sp.tint = mistTint;
+                sp.baseAlpha = mistAlpha;
+                if (sp.mat != null)
+                {
+                    if (sp.mat.HasProperty("_BaseColor")) sp.mat.SetColor("_BaseColor", mistTint);
+                    sp.mat.EnableKeyword("_EMISSION");
+                    if (sp.mat.HasProperty("_EmissionColor")) sp.mat.SetColor("_EmissionColor", mistEm);
+                }
             }
             PositionSkyBackdrop();
             bool showMoon = _timeOfDay == TimeOfDay.Starlight;
@@ -2180,14 +2346,7 @@ namespace Schloss
             foreach (var fl in _castleFlags)
                 fl.localRotation = Quaternion.Euler(0f, Mathf.Sin(tNow * 3.8f) * 18f, 0f);
 
-            foreach (var d in _drops)
-            {
-                d.t = Mathf.Repeat(d.t + dt * d.speed, 1f);
-                float y = Mathf.Lerp(d.topY, d.botY, d.t);
-                float ox = (d.face == RampDir.N || d.face == RampDir.S) ? d.off : 0f;
-                float oz = (d.face == RampDir.E || d.face == RampDir.W) ? d.off : 0f;
-                d.tr.localPosition = new Vector3(d.bx + ox, y, d.bz + oz);
-            }
+            UpdateWaterAndWaterfalls(dt, tNow);
 
             PositionSkyBackdrop();
             foreach (var c in _clouds)
@@ -2196,7 +2355,8 @@ namespace Schloss
                 c.tr.position = new Vector3(Mathf.Cos(c.angle) * c.radius, c.y + Mathf.Sin(tNow * 0.7f + c.phase) * 0.2f, Mathf.Sin(c.angle) * c.radius);
             }
 
-            _particles?.Tick(dt, tNow, FaceCameraY);
+            Quaternion camRot = _mainCam != null ? _mainCam.transform.rotation : Quaternion.identity;
+            _particles?.Tick(dt, tNow, FaceCameraY, camRot);
 
             if (_tapRingTimer > 0f)
             {
@@ -2435,12 +2595,73 @@ namespace Schloss
             }
         }
 
+        private void UpdateWaterAndWaterfalls(float dt, float tNow)
+        {
+            if (_tileMats.TryGetValue(TileKind.Water, out var wMat) && wMat != null)
+            {
+                Vector2 off = new Vector2(Mathf.Repeat(tNow * 0.34f, 1f), Mathf.Repeat(tNow * 0.22f, 1f));
+                if (wMat.HasProperty("_BaseMap")) wMat.SetTextureOffset("_BaseMap", off);
+                wMat.mainTextureOffset = off;
+            }
+            if (_waterShimmerMat != null)
+            {
+                Vector2 sOff = new Vector2(Mathf.Repeat(-tNow * 0.28f, 1f), Mathf.Repeat(tNow * 0.38f, 1f));
+                if (_waterShimmerMat.HasProperty("_BaseMap")) _waterShimmerMat.SetTextureOffset("_BaseMap", sOff);
+                _waterShimmerMat.mainTextureOffset = sOff;
+            }
+            if (_waterfallSheetMat != null && _waterfallSheetMat.HasProperty("_SimTime"))
+                _waterfallSheetMat.SetFloat("_SimTime", tNow);
+            foreach (var rMat in _waterfallRunMats)
+                if (rMat != null && rMat.HasProperty("_SimTime"))
+                    rMat.SetFloat("_SimTime", tNow);
+
+            foreach (var d in _drops)
+            {
+                if (d.tr == null) continue;
+                d.t = Mathf.Repeat(d.t + dt * d.speed, 1f);
+                float y = Mathf.Lerp(d.topY, d.botY, d.t);
+                float curve = 1f - Mathf.Pow(1f - d.t, 2.2f);
+                float ox = (d.face == RampDir.N || d.face == RampDir.S) ? d.off : d.outX * curve;
+                float oz = (d.face == RampDir.E || d.face == RampDir.W) ? d.off : d.outZ * curve;
+                d.tr.localPosition = new Vector3(d.bx + ox, y, d.bz + oz);
+            }
+
+            Quaternion camRot = _mainCam != null ? _mainCam.transform.rotation : Quaternion.identity;
+            foreach (var sp in _splashes)
+            {
+                if (sp.tr == null || sp.mat == null) continue;
+                sp.t = Mathf.Repeat(sp.t + dt * sp.speed, 1f);
+                if (sp.isRing)
+                {
+                    float sc = Mathf.Lerp(0.45f, sp.maxScale, sp.t);
+                    sp.tr.localScale = new Vector3(sc, sc, 1f);
+                    Color c = sp.tint;
+                    c.a = sp.baseAlpha * Mathf.Sin(sp.t * Mathf.PI);
+                    if (sp.mat.HasProperty("_BaseColor")) sp.mat.SetColor("_BaseColor", c);
+                }
+                else
+                {
+                    float pulse = 0.5f + 0.5f * Mathf.Sin(sp.t * Mathf.PI * 2f);
+                    float sc = sp.maxScale * Mathf.Lerp(0.84f, 1.14f, pulse);
+                    sp.tr.localScale = new Vector3(sc * 1.18f, sc * 0.82f, sc * 1.05f);
+                    sp.tr.localPosition = sp.basePos + new Vector3(sp.driftX * pulse, sp.riseH * pulse + Mathf.Sin(tNow * 2.1f + sp.phase) * 0.03f, sp.driftZ * pulse);
+                }
+            }
+        }
+
         private void OnDestroy()
         {
             SafeDestroy(_skyMorningTex);
             SafeDestroy(_skySunsetTex);
             SafeDestroy(_skyStarlightTex);
             SafeDestroy(_moonGlowTex);
+            SafeDestroy(_waterBaseTex);
+            SafeDestroy(_waterShimmerTex);
+            SafeDestroy(_waterfallCascadeTex);
+            SafeDestroy(_waterfallFoamTex);
+            SafeDestroy(_splashRingTex);
+            SafeDestroy(_mistPuffTex);
+            SafeDestroy(_waterSideTex);
             ClearMaterialBucket(_worldMaterials);
             ClearMaterialBucket(_heroMaterials);
             ClearMaterialBucket(_sharedMaterials);

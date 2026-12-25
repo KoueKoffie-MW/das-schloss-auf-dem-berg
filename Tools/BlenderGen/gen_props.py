@@ -58,12 +58,25 @@ def build_chest():
         c3d.make_sphere(f"Gem_{i}", 0.09, (math.cos(ang) * 0.18, math.sin(ang) * 0.11, 0.36), gems[i % len(gems)], parent=root, segments=8, rings=6)
     c3d.make_sphere("GemCenter", 0.11, (0, 0, 0.40), gold_m, parent=root, segments=8, rings=6)
 
-    # Hinged Lid pivot at back-top edge (y = +0.27, z = 0.36) so rotating X in Unity pops it open!
+    # Hinged Lid pivot at back-top edge (y = +0.27, z = 0.36) — crisp flat end-caps (no bulging sphere shading!)
     lid = c3d.make_empty("Lid", (0, 0.27, 0.36), parent=root)
-    c3d.make_cylinder("LidDome", 0.27, 0.76, (0, -0.27, 0.0), wood_m, parent=lid, verts=20, rot=(0, math.pi * 0.5, 0), scale=(0.75, 1.0, 1.0))
+    lid_dome = c3d.make_cylinder("LidDome", 0.270, 0.764, (0, -0.27, 0.008), wood_m, parent=lid, verts=28, rot=(0, math.pi * 0.5, 0), scale=(0.75, 1.0, 1.0))
+    for poly in lid_dome.data.polygons:
+        if abs(poly.normal.z) > 0.8:
+            poly.use_smooth = False
     for sx in (-0.31, 0.31):
-        c3d.make_cylinder(f"LidStrap_{sx}", 0.285, 0.078, (sx, -0.27, 0.0), gold_m, parent=lid, verts=20, rot=(0, math.pi * 0.5, 0), scale=(0.76, 1.0, 1.0))
-    c3d.make_rounded_box("LidClasp", (0.12, 0.06, 0.10), (0, -0.54, -0.02), dark_m, parent=lid, bevel=0.015)
+        st = c3d.make_cylinder(f"LidStrap_{sx}", 0.282, 0.076, (sx, -0.27, 0.008), gold_m, parent=lid, verts=28, rot=(0, math.pi * 0.5, 0), scale=(0.76, 1.0, 1.0))
+        for poly in st.data.polygons:
+            if abs(poly.normal.z) > 0.8:
+                poly.use_smooth = False
+    # Decorative gold end-cap trim bosses so chest ends look handcrafted from side views!
+    for side in (-1, 1):
+        end_boss = c3d.make_cylinder(f"LidEndTrim_{side}", 0.195, 0.024, (side * 0.382, -0.27, 0.015), gold_m, parent=lid, verts=24, rot=(0, math.pi * 0.5, 0), scale=(0.72, 1.0, 1.0))
+        for poly in end_boss.data.polygons:
+            if abs(poly.normal.z) > 0.8:
+                poly.use_smooth = False
+        c3d.make_sphere(f"LidEndGem_{side}", 0.048, (side * 0.396, -0.27, 0.022), gems[0], parent=lid, segments=10, rings=8, scale=(0.45, 1.0, 1.0))
+    c3d.make_rounded_box("LidClasp", (0.12, 0.06, 0.10), (0, -0.546, -0.02), dark_m, parent=lid, bevel=0.015)
 
     c3d.export_unity_fbx("chest_3d.fbx")
 
@@ -111,9 +124,7 @@ def build_tree_oak():
         ((0, 0, 1.56), 0.28, leaf_a),
     ]):
         c3d.make_sphere(f"Leaf_{i}", r, loc, m, parent=root, segments=16, rings=12)
-    for i in range(5):
-        a = (i / 5) * math.pi * 2.0
-        c3d.make_sphere(f"Bud_{i}", 0.06, (math.cos(a) * 0.42, math.sin(a) * 0.42, 1.32 + (i % 2) * 0.1), pink_m, parent=root, segments=10, rings=8)
+    # Clean smooth oak canopy (removed tiny clipping pink bud spheres!)
 
     c3d.export_unity_fbx("prop_tree_oak_lush.fbx")
 

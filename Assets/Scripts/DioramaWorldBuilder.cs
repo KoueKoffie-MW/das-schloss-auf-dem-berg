@@ -62,8 +62,18 @@ namespace Schloss
     internal class DropRt
     {
         public Transform tr;
-        public float bx, bz, topY, botY, t, speed, off;
+        public float bx, bz, topY, botY, t, speed, off, outX, outZ;
         public RampDir face;
+    }
+
+    internal class SplashRt
+    {
+        public Transform tr;
+        public Material mat;
+        public bool isRing;
+        public Vector3 basePos;
+        public float t, speed, phase, driftX, driftZ, maxScale, riseH, baseAlpha;
+        public Color tint;
     }
 
     internal class CloudRt
@@ -81,16 +91,23 @@ namespace Schloss
         internal sealed class WorldContext
         {
             public Transform worldRoot;
+            public Material baseLitEmissiveMat;
             public Material plinthMat;
             public Material cliffMat;
             public Material cliffAccentMat;
             public Material stepMat;
             public Material cloudMat;
             public Material goldMat;
+            public Material waterShimmerMat;
+            public Material waterSkirtMat;
             public Material waterfallSheetMat;
+            public Material waterfallFoamMat;
             public Material waterfallDropMat;
+            public Texture2D splashRingTex;
+            public Texture2D mistPuffTex;
             public Dictionary<TileKind, Material> tileMats;
             public List<Material> sharedMaterials;
+            public List<Material> waterfallRunMats;
             public List<Material> worldMaterials;
 
             public Dictionary<string, SlideRt> slides;
@@ -109,6 +126,7 @@ namespace Schloss
             public List<Material> castleFlagMats;
             public List<Material> castleClockMats;
             public List<DropRt> drops;
+            public List<SplashRt> splashes;
 
             public Func<float, float, float, Vector3> gridToWorld;
             public Func<Material, Color, float, Color?, float, Material> cloneLit;
@@ -298,14 +316,7 @@ namespace Schloss
         {
             const float stepH = DioramaGameController.StepH;
 
-            // Tapered floating pastel stone plinth underneath (Cylinder height=2 -> top at y=0.00)
-            var plinth = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            ctx.safeDestroy(plinth.GetComponent<Collider>());
-            plinth.transform.SetParent(ctx.worldRoot, false);
-            plinth.transform.localPosition = new Vector3(0f, -0.45f, 0f);
-            float pr = data.size * 0.72f;
-            plinth.transform.localScale = new Vector3(pr, 0.45f, pr);
-            plinth.GetComponent<Renderer>().sharedMaterial = ctx.plinthMat;
+            // Tapered floating pastel stone plinth removed — solid pastel columns form clean floating blocks with zero dark underside disc!
 
             // Terrain columns & 3-step marble stairs
             for (int z = 0; z < data.size; z++)
@@ -327,18 +338,38 @@ namespace Schloss
 
                     var cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
                     cap.transform.SetParent(ctx.worldRoot, false);
-                    cap.transform.localPosition = new Vector3(wp.x, wp.y - 0.07f, wp.z);
-                    cap.transform.localScale = new Vector3(1.035f, 0.14f, 1.035f);
-                    cap.GetComponent<Renderer>().sharedMaterial = ctx.tileMats[cell.tile];
+                    bool isWater = cell.tile == TileKind.Water;
+                    bool isFlower = cell.tile == TileKind.Flower;
+                    cap.transform.localPosition = new Vector3(wp.x, isWater ? wp.y - 0.082f : wp.y - 0.07f, wp.z);
+                    cap.transform.localScale = isWater ? new Vector3(1.005f, 0.13f, 1.005f) : new Vector3(1.035f, 0.14f, 1.035f);
+                    // Avoid pink flower speckles stretching across vertical side rims of Flower cap cubes
+                    cap.GetComponent<Renderer>().sharedMaterial = isFlower ? ctx.tileMats[TileKind.Grass] : ctx.tileMats[cell.tile];
+                    if (isWater) cap.GetComponent<Renderer>().enabled = false;
                     var hp = cap.AddComponent<HitProxy>();
-                    hp.info = new HitInfo { kind = cell.tile == TileKind.Water ? HitKind.Water : HitKind.Tile, x = x, z = z, elev = cell.elev };
+                    hp.info = new HitInfo { kind = isWater ? HitKind.Water : HitKind.Tile, x = x, z = z, elev = cell.elev };
+
+                    if (isWater)
+                    {
+                        BuildSeamlessWaterTile(ctx, data, x, z, cell.elev, wp);
+                    }
+                    else if (isFlower)
+                    {
+                        var fq = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                        fq.name = $"FlowerTop_{x}_{z}";
+                        ctx.safeDestroy(fq.GetComponent<Collider>());
+                        fq.transform.SetParent(ctx.worldRoot, false);
+                        fq.transform.localPosition = new Vector3(wp.x, wp.y + 0.002f, wp.z);
+                        fq.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                        fq.transform.localScale = new Vector3(0.992f, 0.992f, 1f);
+                        fq.GetComponent<Renderer>().sharedMaterial = ctx.tileMats[TileKind.Flower];
+                    }
 
                     if (cell.ramp != RampDir.None)
                         BuildStaircase(ctx, wp, x, z, cell.elev, cell.ramp);
                 }
             }
 
-            foreach (var wf in data.waterfalls) BuildWaterfall(ctx, wf);
+            BuildMergedWaterfalls(ctx, data.waterfalls);
             foreach (var sb in data.slideBlocks) BuildSlideBlock(ctx, sb);
             foreach (var el in data.elevators) BuildElevator(ctx, el);
             foreach (var br in data.bridges) BuildBridge(ctx, br);
@@ -364,6 +395,7 @@ namespace Schloss
                 tread.transform.localPosition = new Vector3(0f, sh * 0.5f - 0.01f, 0.33f - s * 0.33f);
                 tread.transform.localScale = new Vector3(0.86f, sh, 0.34f);
                 tread.GetComponent<Renderer>().sharedMaterial = ctx.stepMat;
+                tread.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 var hp = tread.AddComponent<HitProxy>();
                 hp.info = new HitInfo { kind = HitKind.Tile, x = x, z = z, elev = elev };
             }
@@ -372,35 +404,261 @@ namespace Schloss
             else if (dir == RampDir.W) g.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
         }
 
-        private void BuildWaterfall(WorldContext ctx, WaterfallData wf)
+        private static Mesh MakeWorldUvTopQuad(float wx, float wz, float size, float uvScale)
+        {
+            float hs = size * 0.5f;
+            float u0 = (wx - hs) * uvScale;
+            float u1 = (wx + hs) * uvScale;
+            float v0 = (wz - hs) * uvScale;
+            float v1 = (wz + hs) * uvScale;
+            var m = new Mesh { name = "WaterTopWorldUV" };
+            m.vertices = new[]
+            {
+                new Vector3(-hs, 0f, -hs),
+                new Vector3( hs, 0f, -hs),
+                new Vector3( hs, 0f,  hs),
+                new Vector3(-hs, 0f,  hs),
+            };
+            m.normals = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
+            m.uv = new[]
+            {
+                new Vector2(u0, v0),
+                new Vector2(u1, v0),
+                new Vector2(u1, v1),
+                new Vector2(u0, v1),
+            };
+            m.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private void BuildSeamlessWaterTile(WorldContext ctx, DioramaData data, int x, int z, int elev, Vector3 wp)
+        {
+            // Continuous world-space XZ UVs eliminate ALL grid borders between adjacent water tiles!
+            var top = new GameObject($"WaterTop_{x}_{z}");
+            top.transform.SetParent(ctx.worldRoot, false);
+            top.transform.localPosition = new Vector3(wp.x, wp.y + 0.002f, wp.z);
+            top.AddComponent<MeshFilter>().sharedMesh = MakeWorldUvTopQuad(wp.x, wp.z, 1.016f, 0.36f);
+            top.AddComponent<MeshRenderer>().sharedMaterial = ctx.tileMats[TileKind.Water];
+
+            if (ctx.waterShimmerMat != null)
+            {
+                var shim = new GameObject($"WaterShimmer_{x}_{z}");
+                shim.transform.SetParent(ctx.worldRoot, false);
+                shim.transform.localPosition = new Vector3(wp.x, wp.y + 0.015f, wp.z);
+                shim.AddComponent<MeshFilter>().sharedMesh = MakeWorldUvTopQuad(wp.x, wp.z, 1.016f, 0.44f);
+                shim.AddComponent<MeshRenderer>().sharedMaterial = ctx.waterShimmerMat;
+            }
+
+            // Soft recessed water skirt block using smooth solid-tinted material (ZERO cracked-ice vertical side Voronoi!)
+            var skirt = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            skirt.name = $"WaterSkirt_{x}_{z}";
+            ctx.safeDestroy(skirt.GetComponent<Collider>());
+            skirt.transform.SetParent(ctx.worldRoot, false);
+            skirt.transform.localPosition = new Vector3(wp.x, wp.y - 0.07f, wp.z);
+            skirt.transform.localScale = new Vector3(1.008f, 0.138f, 1.008f);
+            skirt.GetComponent<Renderer>().sharedMaterial = ctx.waterSkirtMat != null ? ctx.waterSkirtMat : ctx.tileMats[TileKind.Water];
+
+            // Subtle land-edge contact foam ONLY where water touches solid land tiles (flush, soft, zero white speckles!)
+            var dirs = new (int dx, int dz, Vector3 off, Vector3 scl)[]
+            {
+                ( 1,  0, new Vector3( 0.472f, 0.008f,  0f), new Vector3(0.056f, 0.006f, 1.00f)),
+                (-1,  0, new Vector3(-0.472f, 0.008f,  0f), new Vector3(0.056f, 0.006f, 1.00f)),
+                ( 0,  1, new Vector3( 0f, 0.008f,  0.472f), new Vector3(1.00f, 0.006f, 0.056f)),
+                ( 0, -1, new Vector3( 0f, 0.008f, -0.472f), new Vector3(1.00f, 0.006f, 0.056f)),
+            };
+            foreach (var (dx, dz, off, scl) in dirs)
+            {
+                int nx = x + dx, nz = z + dz;
+                if (nx < 0 || nz < 0 || nx >= data.size || nz >= data.size) continue;
+                var nb = data.cells[nz, nx];
+                if (nb.tile != TileKind.Void && nb.tile != TileKind.Water && nb.elev >= elev)
+                {
+                    var fm = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    fm.name = $"WaterEdgeFoam_{x}_{z}";
+                    ctx.safeDestroy(fm.GetComponent<Collider>());
+                    fm.transform.SetParent(ctx.worldRoot, false);
+                    fm.transform.localPosition = wp + off;
+                    fm.transform.localScale = scl;
+                    fm.GetComponent<Renderer>().sharedMaterial = ctx.waterfallDropMat;
+                }
+            }
+        }
+
+        private static Mesh MakeParabolicWaterfallMesh(float width, float dropH, float lipBack = 0.24f, float arcR = 0.18f, float outBow = 0.20f)
+        {
+            // Single unified seamless mesh: horizontal water lip (v=1.0..0.90) -> quarter-arc roll-over (0.90..0.78) -> curved drop (0.78..0.0)
+            const int cols = 12;
+            const int rows = 14;
+            var verts = new Vector3[(cols + 1) * (rows + 1)];
+            var uvs = new Vector2[(cols + 1) * (rows + 1)];
+            var norms = new Vector3[(cols + 1) * (rows + 1)];
+            var tris = new int[cols * rows * 6];
+            int vi = 0;
+            for (int r = 0; r <= rows; r++)
+            {
+                float t = r / (float)rows; // 0 = top-back lip, 1 = bottom mist fade
+                float vUv = 1f - t;        // v=1 at back lip, v=0 at bottom mist
+                float y, z;
+                if (t <= 0.12f)
+                {
+                    // Flat horizontal lip extending slightly back over top water tile
+                    float k = t / 0.12f;
+                    y = 0.014f;
+                    z = Mathf.Lerp(lipBack, 0.02f, k);
+                }
+                else if (t <= 0.28f)
+                {
+                    // Smooth rounded quarter-arc roll-over over cliff corner
+                    float k = (t - 0.12f) / 0.16f;
+                    float ang = k * Mathf.PI * 0.5f;
+                    y = 0.014f - (1f - Mathf.Cos(ang)) * arcR;
+                    z = 0.02f - Mathf.Sin(ang) * arcR;
+                }
+                else
+                {
+                    // Gentle parabolic free-fall arc curving slightly outward (-Z)
+                    float k = (t - 0.28f) / 0.72f;
+                    y = (0.014f - arcR) - k * (dropH - arcR);
+                    z = (0.02f - arcR) - (k * k) * outBow;
+                }
+                float flare = 1f + Mathf.Sin(t * Mathf.PI) * 0.03f;
+                for (int c = 0; c <= cols; c++)
+                {
+                    float u = c / (float)cols;
+                    float x = (u - 0.5f) * width * flare;
+                    verts[vi] = new Vector3(x, y, z);
+                    uvs[vi] = new Vector2(u, vUv);
+                    norms[vi] = Vector3.back;
+                    vi++;
+                }
+            }
+            int ti = 0;
+            for (int r = 0; r < rows; r++)
+            {
+                for (int c = 0; c < cols; c++)
+                {
+                    int i0 = r * (cols + 1) + c;
+                    int i1 = i0 + 1;
+                    int i2 = i0 + (cols + 1);
+                    int i3 = i2 + 1;
+                    tris[ti++] = i0; tris[ti++] = i2; tris[ti++] = i1;
+                    tris[ti++] = i1; tris[ti++] = i2; tris[ti++] = i3;
+                }
+            }
+            var m = new Mesh { name = "ParabolicWaterfall" };
+            m.vertices = verts;
+            m.uv = uvs;
+            m.normals = norms;
+            m.triangles = tris;
+            m.RecalculateBounds();
+            return m;
+        }
+
+        private void BuildMergedWaterfalls(WorldContext ctx, List<WaterfallData> list)
+        {
+            if (list == null || list.Count == 0) return;
+            var used = new bool[list.Count];
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (used[i]) continue;
+                var seed = list[i];
+                var run = new List<WaterfallData> { seed };
+                used[i] = true;
+                bool horizontalRun = (seed.face == RampDir.N || seed.face == RampDir.S);
+                bool grew = true;
+                while (grew)
+                {
+                    grew = false;
+                    for (int j = 0; j < list.Count; j++)
+                    {
+                        if (used[j]) continue;
+                        var cand = list[j];
+                        if (cand.face != seed.face || cand.topElev != seed.topElev) continue;
+                        foreach (var r in run)
+                        {
+                            bool adj = horizontalRun
+                                ? (cand.z == r.z && Mathf.Abs(cand.x - r.x) == 1)
+                                : (cand.x == r.x && Mathf.Abs(cand.z - r.z) == 1);
+                            if (adj) { run.Add(cand); used[j] = true; grew = true; break; }
+                        }
+                    }
+                }
+                BuildWaterfallRun(ctx, run);
+            }
+        }
+
+        private void BuildWaterfallRun(WorldContext ctx, List<WaterfallData> run)
         {
             const float stepH = DioramaGameController.StepH;
-            Vector3 wp = ctx.gridToWorld(wf.x, wf.z, wf.topElev);
-            float dropH = wf.topElev * stepH + 1.1f;
-            var sheet = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            ctx.safeDestroy(sheet.GetComponent<Collider>());
-            sheet.transform.SetParent(ctx.worldRoot, false);
-            float fx = wp.x, fz = wp.z;
-            if (wf.face == RampDir.E) { fx += 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, -90f, 0f); }
-            else if (wf.face == RampDir.W) { fx -= 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, 90f, 0f); }
-            else if (wf.face == RampDir.S) { fz += 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, 180f, 0f); }
-            else { fz -= 0.52f; }
-            sheet.transform.localPosition = new Vector3(fx, wp.y - dropH * 0.5f - 0.02f, fz);
-            sheet.transform.localScale = new Vector3(0.88f, dropH, 1f);
-            sheet.GetComponent<Renderer>().sharedMaterial = ctx.waterfallSheetMat;
-
-            for (int i = 0; i < 5; i++)
+            var wf0 = run[0];
+            float minX = 999f, maxX = -999f, minZ = 999f, maxZ = -999f;
+            foreach (var r in run)
             {
-                var dm = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                ctx.safeDestroy(dm.GetComponent<Collider>());
-                dm.transform.SetParent(ctx.worldRoot, false);
-                dm.transform.localScale = Vector3.one * 0.14f;
-                dm.GetComponent<Renderer>().sharedMaterial = ctx.waterfallDropMat;
-                ctx.drops.Add(new DropRt
+                if (r.x < minX) minX = r.x;
+                if (r.x > maxX) maxX = r.x;
+                if (r.z < minZ) minZ = r.z;
+                if (r.z > maxZ) maxZ = r.z;
+            }
+            float cx = (minX + maxX) * 0.5f;
+            float cz = (minZ + maxZ) * 0.5f;
+            int count = run.Count;
+            float width = count * 1.00f;
+            float dropH = wf0.topElev * stepH + 1.05f;
+            Vector3 wp = ctx.gridToWorld(cx, cz, wf0.topElev);
+
+            float fx = wp.x, fz = wp.z;
+            Quaternion sheetRot = Quaternion.identity;
+            Vector3 outDir = Vector3.back;
+            if (wf0.face == RampDir.E) { fx += 0.505f; sheetRot = Quaternion.Euler(0f, -90f, 0f); outDir = Vector3.right; }
+            else if (wf0.face == RampDir.W) { fx -= 0.505f; sheetRot = Quaternion.Euler(0f, 90f, 0f); outDir = Vector3.left; }
+            else if (wf0.face == RampDir.S) { fz += 0.505f; sheetRot = Quaternion.Euler(0f, 180f, 0f); outDir = Vector3.forward; }
+            else { fz -= 0.505f; outDir = Vector3.back; }
+
+            // Single unified seamless parabolic waterfall mesh (ZERO center seam, ZERO white cylinder rod!)
+            var sheet = new GameObject($"WaterfallRun_{wf0.face}_{count}");
+            sheet.transform.SetParent(ctx.worldRoot, false);
+            sheet.transform.localRotation = sheetRot;
+            sheet.transform.localPosition = new Vector3(fx, wp.y + 0.005f, fz);
+            sheet.AddComponent<MeshFilter>().sharedMesh = MakeParabolicWaterfallMesh(width, dropH, 0.28f, 0.19f, 0.20f);
+            var mr = sheet.AddComponent<MeshRenderer>();
+            if (ctx.waterfallSheetMat != null)
+            {
+                var runMat = new Material(ctx.waterfallSheetMat);
+                runMat.name = $"WaterfallRunMat_{count}";
+                if (runMat.HasProperty("_TilesX")) runMat.SetFloat("_TilesX", count);
+                ctx.worldMaterials.Add(runMat);
+                mr.sharedMaterial = runMat;
+                if (ctx.waterfallRunMats != null) ctx.waterfallRunMats.Add(runMat);
+            }
+
+            // Sculpted asymmetric 3D cloud-mist puffs echoing the toybox sky clouds (softly emissive per TOD, zero dark blobs or sphere creases!)
+            Vector3 basePos = new Vector3(fx, wp.y - dropH + 0.30f, fz) + outDir * 0.18f;
+            int puffCount = Mathf.Max(5, count * 4);
+            var mistMat = ctx.cloneLit(ctx.baseLitEmissiveMat != null ? ctx.baseLitEmissiveMat : ctx.cloudMat, Palette.PureWhite, 0.10f, Palette.PureWhite, 0.22f);
+            for (int mi = 0; mi < puffCount; mi++)
+            {
+                var puff = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                puff.name = "MistPuff3D";
+                ctx.safeDestroy(puff.GetComponent<Collider>());
+                puff.transform.SetParent(ctx.worldRoot, false);
+                var pr = puff.GetComponent<Renderer>();
+                pr.sharedMaterial = mistMat;
+                pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                pr.receiveShadows = false;
+                float tLine = mi / (float)Mathf.Max(1, puffCount - 1);
+                float spread = Mathf.Lerp(-width * 0.38f, width * 0.38f, tLine);
+                float asymY = (mi % 3 == 0 ? 0.16f : (mi % 3 == 1 ? -0.04f : 0.07f));
+                float dx = (wf0.face == RampDir.N || wf0.face == RampDir.S) ? spread : outDir.x * ((mi % 2) * 0.08f);
+                float dz = (wf0.face == RampDir.E || wf0.face == RampDir.W) ? spread : outDir.z * ((mi % 2) * 0.08f);
+                float baseSz = (mi == 0 || mi == puffCount - 1) ? 0.44f : (mi % 2 == 0 ? 0.66f : 0.56f);
+                ctx.splashes.Add(new SplashRt
                 {
-                    tr = dm.transform, bx = fx, bz = fz, topY = wp.y, botY = wp.y - dropH,
-                    t = i / 5f, speed = 0.55f + UnityEngine.Random.Range(0f, 0.25f),
-                    off = UnityEngine.Random.Range(-0.32f, 0.32f), face = wf.face,
+                    tr = puff.transform, mat = mistMat, isRing = false,
+                    basePos = basePos + new Vector3(dx, asymY, dz),
+                    t = mi / (float)puffCount, speed = 0.55f + (mi % 3) * 0.12f,
+                    phase = mi * 1.4f, driftX = outDir.x * 0.03f, driftZ = outDir.z * 0.03f,
+                    maxScale = baseSz, riseH = 0.09f, baseAlpha = 1.0f, tint = Palette.PureWhite,
                 });
             }
         }
@@ -473,7 +731,13 @@ namespace Schloss
             var tb = ctx.gridToWorld(el.x, el.z, el.lowElev);
             track.transform.localPosition = new Vector3(tb.x, tb.y + trackH * 0.5f - stepH * 0.8f, tb.z);
             track.transform.localScale = new Vector3(0.18f, trackH * 0.5f, 0.18f);
-            track.GetComponent<Renderer>().sharedMaterial = ctx.cloneTransparentUnlit(null, Palette.StepMarble, 0.55f, ctx.worldMaterials);
+            track.GetComponent<Renderer>().sharedMaterial = ctx.cloneTransparentUnlit(null, Palette.StepMarble, 0.32f, ctx.worldMaterials);
+            var trackCap = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ctx.safeDestroy(trackCap.GetComponent<Collider>());
+            trackCap.transform.SetParent(ctx.worldRoot, false);
+            trackCap.transform.localPosition = new Vector3(tb.x, tb.y + trackH - stepH * 0.8f, tb.z);
+            trackCap.transform.localScale = new Vector3(0.28f, 0.04f, 0.28f);
+            trackCap.GetComponent<Renderer>().sharedMaterial = ctx.goldMat;
 
             var hub = BuildFlowerWheel(ctx, el.wheelX, el.wheelZ, el.wheelElev, new HitInfo { kind = HitKind.ElevWheel, id = el.id });
             ctx.elevs[el.id] = new ElevRt { def = el, platform = plat, wheelHub = hub, t = el.currentUp ? 1f : 0f, targetT = el.currentUp ? 1f : 0f };
@@ -582,7 +846,7 @@ namespace Schloss
         {
             var g = new GameObject("Rose_" + r.id);
             g.transform.SetParent(ctx.worldRoot, false);
-            g.transform.localPosition = ctx.gridToWorld(r.x, r.z, r.elev) + Vector3.up * 0.14f;
+            g.transform.localPosition = ctx.gridToWorld(r.x, r.z, r.elev);
             var col = g.AddComponent<SphereCollider>();
             col.center = new Vector3(0f, 0.30f, 0f);
             col.radius = 0.38f;

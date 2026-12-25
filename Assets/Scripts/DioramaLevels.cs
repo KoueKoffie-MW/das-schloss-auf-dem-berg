@@ -139,12 +139,12 @@ namespace Schloss
                 wheelX = 5, wheelZ = 3, wheelElev = 2, open = false,
             });
 
-            d.pluckPatches.Add(new PluckData { id = "rf_pluck_1", x = 3, z = 8, elev = 1, reward = PluckReward.Rose });
+            d.pluckPatches.Add(new PluckData { id = "rf_pluck_1", x = 6, z = 8, elev = 1, reward = PluckReward.Rose });
             d.pluckPatches.Add(new PluckData { id = "rf_pluck_2", x = 6, z = 7, elev = 1, reward = PluckReward.Butterflies });
             d.pluckPatches.Add(new PluckData { id = "rf_pluck_3", x = 2, z = 4, elev = 2, reward = PluckReward.Bubbles });
             d.pluckPatches.Add(new PluckData { id = "rf_pluck_4", x = 6, z = 4, elev = 2, reward = PluckReward.Stars });
 
-            d.roses.Add(new RoseData { id = "rf_r1", x = 5, z = 7, elev = 1 });
+            d.roses.Add(new RoseData { id = "rf_r1", x = 2, z = 6, elev = 1 });
             d.roses.Add(new RoseData { id = "rf_r2", x = 0, z = 5, elev = 1 });
             d.roses.Add(new RoseData { id = "rf_r3", x = 3, z = 5, elev = 2 });
             d.roses.Add(new RoseData { id = "rf_r4", x = 2, z = 1, elev = 2 });
@@ -166,10 +166,10 @@ namespace Schloss
             d.props.Add(new PropData { id = "rf_t1", kind = "tree_blossom", x = 6f, z = 6f, elev = 1, scale = 1.25f, blocksWalk = true });
             d.props.Add(new PropData { id = "rf_t2", kind = "tree_oak_lush", x = 2f, z = 8f, elev = 1, scale = 1.1f, blocksWalk = true });
             d.props.Add(new PropData { id = "rf_t3", kind = "tree_blossom", x = 3f, z = 3f, elev = 2, scale = 1.1f, blocksWalk = true });
-            d.props.Add(new PropData { id = "rf_m1", kind = "prop_mushroom_cluster", x = 5f, z = 8f, elev = 1, scale = 0.78f });
+            d.props.Add(new PropData { id = "rf_m1", kind = "prop_mushroom_cluster", x = 5.65f, z = 8.45f, elev = 1, scale = 0.72f });
             d.props.Add(new PropData { id = "rf_m2", kind = "prop_mushroom_cluster", x = 2f, z = 3f, elev = 2, scale = 0.75f });
-            d.props.Add(new PropData { id = "rf_l1", kind = "decor_lantern", x = 3f, z = 6f, elev = 1, scale = 0.82f });
-            d.props.Add(new PropData { id = "rf_l2", kind = "decor_lantern", x = 5f, z = 6f, elev = 1, scale = 0.82f });
+            d.props.Add(new PropData { id = "rf_l1", kind = "decor_lantern", x = 2.45f, z = 6.0f, elev = 1, scale = 0.82f });
+            d.props.Add(new PropData { id = "rf_l2", kind = "decor_lantern", x = 5.55f, z = 6.0f, elev = 1, scale = 0.82f });
             d.props.Add(new PropData { id = "rf_l3", kind = "decor_lantern", x = 5f, z = 5f, elev = 2, scale = 0.8f });
 
             d.waterfalls.Add(new WaterfallData { x = 7, z = 4, topElev = 2, face = RampDir.E });
@@ -280,8 +280,6 @@ namespace Schloss
             d.props.Add(new PropData { id = "re_l2", kind = "decor_lantern", x = 5f, z = 3f, elev = 3, scale = 0.82f });
 
             d.waterfalls.Add(new WaterfallData { x = 0, z = 4, topElev = 3, face = RampDir.W });
-            d.waterfalls.Add(new WaterfallData { x = 7, z = 5, topElev = 1, face = RampDir.E });
-            d.waterfalls.Add(new WaterfallData { x = 7, z = 6, topElev = 1, face = RampDir.E });
 
             return d;
         }

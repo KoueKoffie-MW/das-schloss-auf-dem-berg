@@ -188,7 +188,7 @@ def build_recolored_owley_leopard_texture(raw_leopard_path=RAW_LEOPARD_PATH, out
     bpy.data.images.remove(img)
     src = buf.reshape((ih, iw, 4))
 
-    side = min(iw, ih)
+    side = int(min(iw, ih) * 0.68)
     sy = (ih - side) // 2
     sx = (iw - side) // 2
     crop = src[sy:sy + side, sx:sx + side, :3]
@@ -473,15 +473,15 @@ def generate_all_textures():
     _draw_star(img, 240, 696, 26, 11, hex_rgb_u8("#FFE899"))
     _save_rgba_png("tex_mathilda_shirt.png", img)
 
-    # 13. tex_mathilda_pants.png (512x512) - classic medium denim-blue twill weave
+    # 13. tex_mathilda_pants.png (512x512) - smooth denim-blue (low-contrast twill, zero diagonal moire!)
     yy, xx = np.mgrid[0:H, 0:H]
-    twill = (np.sin((xx + yy) / H * math.pi * 68.0) * 0.5 + 0.5) * 0.14
-    warp = (np.sin(xx / H * math.pi * 120.0) * 0.5 + 0.5) * 0.06
+    twill = (np.sin((xx + yy) / H * math.pi * 16.0) * 0.5 + 0.5) * 0.04
+    warp = (np.sin(xx / H * math.pi * 24.0) * 0.5 + 0.5) * 0.03
     denim_a = hex_rgb_u8("#4B76B8")[None, None, :]
     denim_b = hex_rgb_u8("#3B619E")[None, None, :]
-    d_mix = np.clip(twill + warp, 0.0, 1.0)[:, :, None]
+    d_mix = np.clip((twill + warp) * 1.8, 0.0, 1.0)[:, :, None]
     denim = np.ones((H, H, 4), dtype=np.float32)
-    denim[:, :, :3] = denim_b * (1.0 - d_mix * 2.5).clip(0.0, 1.0) + denim_a * (d_mix * 2.5).clip(0.0, 1.0)
+    denim[:, :, :3] = denim_b * (1.0 - d_mix) + denim_a * d_mix
     _save_rgba_png("tex_mathilda_pants.png", denim)
 
     # 14. tex_owley_leopard.png (1024x1024) - strictly 2-color yellow + red real leopard spots!
@@ -690,10 +690,11 @@ def make_pleated_skirt(name, profile_rz, segments, pleat_count, pleat_amp, loc, 
 
 
 def make_tube(name, points, radii, mat, parent=None, segs=12):
-    """Builds a smooth tube along 3D polyline points with per-point radii."""
+    """Builds a smooth tube along 3D polyline points with parallel-transport frames (zero twist flip!)."""
     bm = bmesh.new()
     rings = []
     n = len(points)
+    prev_bx = None
     for i in range(n):
         p = Vector(points[i])
         if i == 0:
@@ -702,8 +703,18 @@ def make_tube(name, points, radii, mat, parent=None, segs=12):
             t = (p - Vector(points[i - 1])).normalized()
         else:
             t = (Vector(points[i + 1]) - Vector(points[i - 1])).normalized()
-        up = Vector((0, 0, 1)) if abs(t.z) < 0.9 else Vector((1, 0, 0))
-        bx = t.cross(up).normalized()
+        if prev_bx is None:
+            ref = Vector((0, 1, 0)) if abs(t.y) < 0.9 else Vector((1, 0, 0))
+            bx = t.cross(ref).normalized()
+        else:
+            # Parallel-transport: project prior bx onto plane orthogonal to current tangent
+            proj = prev_bx - t * prev_bx.dot(t)
+            if proj.length < 1e-5:
+                ref = Vector((0, 1, 0)) if abs(t.y) < 0.9 else Vector((1, 0, 0))
+                bx = t.cross(ref).normalized()
+            else:
+                bx = proj.normalized()
+        prev_bx = bx
         by = t.cross(bx).normalized()
         r = radii[i] if isinstance(radii, (list, tuple)) else radii
         ring = [bm.verts.new(p + (bx * math.cos(a) + by * math.sin(a)) * r) for a in [j / segs * math.pi * 2.0 for j in range(segs)]]
@@ -725,6 +736,28 @@ def make_tube(name, points, radii, mat, parent=None, segs=12):
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
     return _finish_mesh(obj, name, mat, parent, smooth=True)
+
+
+def project_side_uv(obj, y_range, z_range):
+    """Projects clean outer +X side-facing planar UVs (for Ansunet's Simscape sleeve patch)."""
+    mesh = obj.data
+    if not mesh.uv_layers:
+        mesh.uv_layers.new(name="UVMap")
+    uv_layer = mesh.uv_layers.active.data
+    y0, y1 = y_range
+    z0, z1 = z_range
+    dy = max(1e-5, y1 - y0)
+    dz = max(1e-5, z1 - z0)
+    for poly in mesh.polygons:
+        is_inner = poly.normal.x < 0.25
+        for li in poly.loop_indices:
+            v = mesh.vertices[mesh.loops[li].vertex_index].co
+            if is_inner:
+                uv_layer[li].uv = (0.04, 0.5)
+            else:
+                u = min(0.98, max(0.02, (v.y - y0) / dy))
+                w = min(0.98, max(0.02, (v.z - z0) / dz))
+                uv_layer[li].uv = (u, w)
 
 
 def project_front_uv(obj, x_range, z_range):

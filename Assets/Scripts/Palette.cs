@@ -114,10 +114,10 @@ namespace Schloss
         };
 
         public static readonly Color[] ParticleRose   = { Hex("#FF4DA6"), Hex("#FF9EC9"), Hex("#FFD166") };
-        public static readonly Color[] ParticleHearts = { Hex("#FF5CA8"), Hex("#70C8FF"), Hex("#FFD166") };
+        public static readonly Color[] ParticleHearts = { Hex("#FF4D94"), Hex("#FF85B8"), Hex("#FFD166") };
         public static readonly Color[] ParticleOwley  = { Hex("#FFD83D"), Hex("#E62E3D"), Hex("#FFF6C8") };
-        public static readonly Color[] ParticlePetals = { Hex("#FF9EC9"), Hex("#FFD166"), Hex("#FFF0F6") };
-        public static readonly Color[] ParticleWater  = { Hex("#87E0FF"), Hex("#FFFFFF"), Hex("#68D0FA") };
+        public static readonly Color[] ParticlePetals = { Hex("#FF6EA8"), Hex("#FFB0CE"), Hex("#FFF2F8") };
+        public static readonly Color[] ParticleWater  = { Hex("#28AEE8"), Hex("#8CE8FF"), Hex("#FFFFFF") };
 
         public static Color Hex(string hex)
         {
@@ -175,7 +175,7 @@ namespace Schloss
                     float tuft = Mathf.Sin(nx * 18f + ny * 9f) * Mathf.Cos(ny * 15f - nx * 7f);
                     if (tuft > 0.6f) c = Color.Lerp(c, PureWhite, 0.14f);
                     else if (tuft < -0.6f) c = Color.Lerp(c, GrassDark, 0.25f);
-                    if (edge) c = Color.Lerp(c, PureWhite, 0.22f);
+                    if (edge) c = Color.Lerp(c, PureWhite, 0.05f);
 
                     if (kind == TileKind.Flower)
                     {
@@ -284,7 +284,7 @@ namespace Schloss
             return tex;
         }
 
-        /// <summary>Iridescent soap bubble texture with bright rim glow so bubbles sparkle in Starlight mode!</summary>
+        /// <summary>Delicate iridescent soap bubble texture with crisp thin-film rim & specular crescent.</summary>
         public static Texture2D MakeBubbleTexture()
         {
             const int S = 96;
@@ -295,20 +295,22 @@ namespace Schloss
             {
                 for (int x = 0; x < S; x++)
                 {
-                    float dx = (x - 47.5f) / 45f;
-                    float dy = (y - 47.5f) / 45f;
+                    float dx = (x - 47.5f) / 42f;
+                    float dy = (y - 47.5f) / 42f;
                     float d = Mathf.Sqrt(dx * dx + dy * dy);
                     if (d > 1f)
                     {
                         px[y * S + x] = new Color(1f, 1f, 1f, 0f);
                         continue;
                     }
-                    float rim = Mathf.SmoothStep(0.55f, 0.96f, d);
-                    float shine = Mathf.Exp(-((dx + 0.35f) * (dx + 0.35f) + (dy - 0.35f) * (dy - 0.35f)) * 18f);
+                    // Ultra-thin iridescent rim (transparent center so bubbles NEVER look like muddy grey smudges!)
+                    float rim = SmoothStep01(0.76f, 0.94f, d) * SmoothStep01(1.02f, 0.96f, d);
+                    float shine = Mathf.Exp(-((dx + 0.34f) * (dx + 0.34f) + (dy - 0.36f) * (dy - 0.36f)) * 34f);
+                    float dot2 = Mathf.Exp(-((dx - 0.28f) * (dx - 0.28f) + (dy + 0.30f) * (dy + 0.30f)) * 55f) * 0.45f;
                     Color iris = Color.Lerp(BubbleAqua, BubblePink, Mathf.Clamp01(nx01(dx)));
-                    iris = Color.Lerp(iris, BubbleGold, Mathf.Clamp01(nx01(dy)) * 0.4f);
-                    Color c = Color.Lerp(iris, PureWhite, Mathf.Clamp01(shine * 0.9f + rim * 0.5f));
-                    c.a = Mathf.Clamp01(0.14f + rim * 0.65f + shine * 0.85f);
+                    iris = Color.Lerp(iris, BubbleGold, Mathf.Clamp01(nx01(dy)) * 0.35f);
+                    Color c = Color.Lerp(iris, PureWhite, Mathf.Clamp01(shine * 0.95f + dot2 + rim * 0.35f));
+                    c.a = Mathf.Clamp01(0.03f + rim * 0.56f + shine * 0.88f + dot2 * 0.55f);
                     px[y * S + x] = c;
                 }
             }
@@ -318,6 +320,397 @@ namespace Schloss
         }
 
         private static float nx01(float v) => v * 0.5f + 0.5f;
+
+        // --- Issue #10: Soft Fairytale Billboard Particle Textures (128x128, generous padding, zero NaN holes!) ---
+
+        private static float SmoothStep01(float e0, float e1, float x)
+        {
+            float t = Mathf.Clamp01((x - e0) / (e1 - e0));
+            return t * t * (3f - 2f * t);
+        }
+
+        public static Texture2D MakeParticleStarTexture(int size = 128)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var px = new Color[size * size];
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / (half * 0.80f);
+                    float dy = (y - half) / (half * 0.80f);
+                    float adx = Mathf.Abs(dx);
+                    float ady = Mathf.Abs(dy);
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    // Crisp radiant 4-point fairytale sparkle with punchy warm-gold rim & sharp bright core!
+                    float rayH = Mathf.Exp(-ady * 20f) * Mathf.Clamp01(1f - adx);
+                    float rayV = Mathf.Exp(-adx * 20f) * Mathf.Clamp01(1f - ady);
+                    float dDiag = Mathf.Min(Mathf.Abs(dx - dy), Mathf.Abs(dx + dy));
+                    float rayD = Mathf.Exp(-dDiag * 24f) * Mathf.Clamp01(1f - r * 2.1f) * 0.58f;
+                    float core = Mathf.Exp(-r * r * 26f);
+                    float goldRim = SmoothStep01(0.55f, 0.12f, r) * 0.55f;
+                    float pad = SmoothStep01(1.0f, 0.80f, r);
+                    float shape = Mathf.Max(Mathf.Max(rayH, rayV), Mathf.Max(rayD, core));
+                    float a = Mathf.Clamp01(shape * 1.15f + goldRim * 0.45f) * pad;
+                    float whiteMix = Mathf.Clamp01(core * 1.35f + Mathf.Max(rayH, rayV) * 0.48f);
+                    Color c = Color.Lerp(new Color(1f, 0.72f, 0.08f, 1f), PureWhite, whiteMix);
+                    c.a = a;
+                    px[y * size + x] = c;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        private static float SdHeartIQ(Vector2 p)
+        {
+            p.x = Mathf.Abs(p.x);
+            if (p.y + p.x > 1.0f)
+            {
+                float dx = p.x - 0.25f;
+                float dy = p.y - 0.75f;
+                return Mathf.Sqrt(dx * dx + dy * dy) - 0.35355339f; // sqrt(2)/4
+            }
+            float m = 0.5f * Mathf.Max(p.x + p.y, 0.0f);
+            float d1 = p.x * p.x + (p.y - 1.0f) * (p.y - 1.0f);
+            float d2 = (p.x - m) * (p.x - m) + (p.y - m) * (p.y - m);
+            return Mathf.Sqrt(Mathf.Min(d1, d2)) * Mathf.Sign(p.x - p.y);
+        }
+
+        public static Texture2D MakeParticleHeartTexture(int size = 128)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var px = new Color[size * size];
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    // Exact Inigo Quilez 2D sdHeart — classic plump upright fairytale heart with generous padding!
+                    float nx = (x - half) / (half * 0.78f);
+                    float ny = (y - half) / (half * 0.78f) + 0.46f;
+                    float d = SdHeartIQ(new Vector2(nx, ny));
+                    float inside = SmoothStep01(0.055f, -0.025f, d);
+                    float halo = SmoothStep01(0.24f, 0.0f, d) * 0.22f;
+                    if (inside <= 0.001f && halo <= 0.001f)
+                    {
+                        px[y * size + x] = new Color(1f, 0.85f, 0.92f, 0f);
+                        continue;
+                    }
+                    // Glossy toybox shading + crisp upper-left specular dot
+                    float spec = Mathf.Exp(-((nx + 0.24f) * (nx + 0.24f) + (ny - 0.74f) * (ny - 0.74f)) * 18f);
+                    float grad = Mathf.Clamp01(ny * 0.85f);
+                    float core = SmoothStep01(0.02f, -0.22f, d);
+                    Color baseCol = Color.Lerp(new Color(0.92f, 0.62f, 0.76f, 1f), PureWhite, grad * 0.22f + core * 0.14f + spec * 0.82f);
+                    baseCol.a = Mathf.Clamp01(Mathf.Max(inside * 0.98f, halo));
+                    px[y * size + x] = baseCol;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeParticlePetalTexture(int size = 128)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var px = new Color[size * size];
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    // Soft cupped plump rose petal (rounded broad top lobe with gentle dimple, soft curved base — NO sharp leaf tip!)
+                    float dx = (x - half) / (half * 0.74f);
+                    float dy = (y - half) / (half * 0.74f);
+                    float cx = dx - Mathf.Sin(dy * 1.3f) * 0.08f;
+                    float v = Mathf.Clamp01((dy + 0.78f) / 1.56f);
+                    float halfWidth = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(v * Mathf.PI)), 0.62f) * Mathf.Lerp(0.46f, 0.84f, v);
+                    float d = Mathf.Max(Mathf.Abs(cx) - halfWidth, Mathf.Abs(dy) - 0.76f);
+                    float a = SmoothStep01(0.08f, -0.05f, d);
+                    if (dy > 0.35f)
+                    {
+                        float dimple = Mathf.Exp(-(cx * cx * 20f + (dy - 0.74f) * (dy - 0.74f) * 26f));
+                        a *= Mathf.Clamp01(1f - dimple * 0.52f);
+                    }
+                    if (a <= 0.001f) { px[y * size + x] = new Color(1f, 1f, 1f, 0f); continue; }
+                    float cupShade = SmoothStep01(0.0f, 0.75f, Mathf.Abs(cx));
+                    Color c = Color.Lerp(new Color(0.88f, 0.42f, 0.66f, 1f), new Color(1f, 0.90f, 0.95f, 1f), v * 0.55f + cupShade * 0.25f);
+                    c.a = a * 0.96f;
+                    px[y * size + x] = c;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeParticleDropTexture(int size = 128)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var px = new Color[size * size];
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    // Generous 18%+ border padding so droplet NEVER clips against quad edge!
+                    float dx = (x - half) / (half * 0.68f);
+                    float dy = (y - half) / (half * 0.68f);
+                    float v = Mathf.Clamp01((dy + 0.78f) / 1.56f);
+                    float halfWidth = (1f - v * 0.88f) * Mathf.Sqrt(Mathf.Clamp01(v * 3.4f));
+                    float edgeX = Mathf.Abs(dx) - halfWidth * 0.68f;
+                    float edgeY = Mathf.Abs(dy) - 0.78f;
+                    float dist = Mathf.Max(edgeX, edgeY);
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float pad = SmoothStep01(1.30f, 1.05f, r);
+                    float a = SmoothStep01(0.08f, -0.05f, dist) * pad;
+                    if (a <= 0.001f) { px[y * size + x] = new Color(1f, 1f, 1f, 0f); continue; }
+                    // Glossy translucent aqua-blue gradient with crisp darker rim & bright white specular dot!
+                    float rim = SmoothStep01(-0.18f, 0.04f, dist);
+                    float shine = Mathf.Exp(-((dx + 0.17f) * (dx + 0.17f) + (dy + 0.12f) * (dy + 0.12f)) * 22f);
+                    Color body = Color.Lerp(Hex("#8CE8FF"), Hex("#2CA8E8"), rim * 0.85f);
+                    Color c = Color.Lerp(body, PureWhite, shine * 0.96f);
+                    c.a = a * 0.86f;
+                    px[y * size + x] = c;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        // --- Issue #11: Seamless Animated Water & Multi-Layer Waterfall Textures ---
+
+        private static float PeriodicCaustic(float u, float v, float scale, float seed)
+        {
+            // Seamless periodic Voronoi-style rounded water caustic cell field
+            float best1 = 99f, best2 = 99f;
+            int n = Mathf.RoundToInt(scale);
+            for (int oy = -1; oy <= 1; oy++)
+            {
+                for (int ox = -1; ox <= 1; ox++)
+                {
+                    int gx = Mathf.FloorToInt(u * n) + ox;
+                    int gy = Mathf.FloorToInt(v * n) + oy;
+                    int wx = ((gx % n) + n) % n;
+                    int wy = ((gy % n) + n) % n;
+                    float hx = Mathf.Repeat(Mathf.Sin(wx * 127.1f + wy * 311.7f + seed * 74.7f) * 43758.5453f, 1f);
+                    float hy = Mathf.Repeat(Mathf.Sin(wx * 269.5f + wy * 183.3f + seed * 37.3f) * 43758.5453f, 1f);
+                    float cx = gx + 0.18f + hx * 0.64f;
+                    float cy = gy + 0.18f + hy * 0.64f;
+                    float dx = u * n - cx;
+                    float dy = v * n - cy;
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (d < best1) { best2 = best1; best1 = d; }
+                    else if (d < best2) { best2 = d; }
+                }
+            }
+            return Mathf.Clamp01(1f - (best2 - best1) * 2.5f);
+        }
+
+        public static Texture2D MakeWaterBaseTexture(int size = 256)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            var px = new Color[size * size];
+            Color deep = Hex("#1CA4C6");
+            Color mid = Hex("#3ED2E5");
+            Color bright = Hex("#92F0FA");
+            Color foam = Hex("#F5FEFF");
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    // Soft organic rounded ripples (no rigid Voronoi polygon grid!)
+                    float waveA = 0.5f + 0.5f * Mathf.Sin((u * 2f + Mathf.Sin(v * Mathf.PI * 2f) * 0.35f) * Mathf.PI * 2f);
+                    float waveB = 0.5f + 0.5f * Mathf.Sin((v * 3f - Mathf.Cos(u * Mathf.PI * 2f) * 0.30f) * Mathf.PI * 2f);
+                    float waveC = 0.5f + 0.5f * Mathf.Sin(((u + v) * 2f + Mathf.Sin((u - v) * Mathf.PI * 2f) * 0.25f) * Mathf.PI * 2f);
+                    float ripple = waveA * 0.42f + waveB * 0.36f + waveC * 0.22f;
+                    float caustic = PeriodicCaustic(u + Mathf.Sin(v * Mathf.PI * 2f) * 0.055f, v + Mathf.Cos(u * Mathf.PI * 2f) * 0.055f, 3f, 7f);
+                    float softNet = SmoothStep01(0.45f, 0.90f, caustic) * 0.48f;
+                    Color col = Color.Lerp(deep, mid, ripple * 0.85f + 0.15f);
+                    col = Color.Lerp(col, bright, Mathf.Clamp01(softNet + Mathf.Pow(ripple, 3.0f) * 0.36f));
+                    col = Color.Lerp(col, foam, Mathf.Pow(Mathf.Clamp01(caustic * ripple), 3.6f) * 0.48f);
+                    col.a = 0.94f;
+                    px[y * size + x] = col;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeWaterShimmerTexture(int size = 256)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            var px = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    // Gentle organic ripple highlights + sparse sparkling sun/moon glints (no icy polygons!)
+                    float r1 = 0.5f + 0.5f * Mathf.Sin((u * 3f + v * 2f + Mathf.Sin(v * Mathf.PI * 2f) * 0.32f) * Mathf.PI * 2f);
+                    float r2 = 0.5f + 0.5f * Mathf.Cos((u * 2f - v * 3f + Mathf.Sin(u * Mathf.PI * 2f) * 0.28f) * Mathf.PI * 2f);
+                    float softWave = SmoothStep01(0.68f, 0.98f, r1 * r2) * 0.48f;
+                    float glint = Mathf.Pow(Mathf.Max(0f, Mathf.Sin((u * 5f + v * 3f) * Mathf.PI * 2f) * Mathf.Cos((u * 3f - v * 6f) * Mathf.PI * 2f)), 14f) * 0.65f;
+                    float a = Mathf.Clamp01(softWave + glint);
+                    Color col = Color.Lerp(Hex("#C8F6FF"), PureWhite, Mathf.Clamp01(softWave * 0.4f + glint));
+                    col.a = a;
+                    px[y * size + x] = col;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeWaterfallCascadeTexture(int size = 256)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            var px = new Color[size * size];
+            Color deep = Hex("#22A9CC");
+            Color mid = Hex("#5CE0F5");
+            Color foam = Hex("#F2FEFF");
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    // Proper 0..1 smoothstep! Feathered edges so waterfall NEVER looks like a sharp cardboard quad!
+                    float sideFade = SmoothStep01(0f, 0.10f, u) * SmoothStep01(0f, 0.10f, 1f - u);
+                    float ribA = 0.5f + 0.5f * Mathf.Sin((u * 6f + Mathf.Sin(v * Mathf.PI * 2f) * 0.16f) * Mathf.PI * 2f);
+                    float ribB = 0.5f + 0.5f * Mathf.Sin((u * 12f - v * 2f) * Mathf.PI * 2f);
+                    float streak = Mathf.Pow(Mathf.Clamp01(ribA * 0.65f + ribB * 0.35f), 2.0f);
+                    float lace = PeriodicCaustic(u, v * 0.5f, 5f, 23f);
+                    Color col = Color.Lerp(deep, mid, ribA * 0.68f + 0.28f);
+                    col = Color.Lerp(col, foam, Mathf.Clamp01(streak * 0.72f + Mathf.Pow(lace, 3.0f) * 0.54f));
+                    col.a = sideFade * Mathf.Lerp(0.76f, 0.96f, streak * 0.7f + lace * 0.3f);
+                    px[y * size + x] = col;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeWaterfallFoamTexture(int size = 256)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            var px = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    // Proper 0..1 smoothstep! Bright rushing foam wisps over the primary cascade sheet.
+                    float sideFade = SmoothStep01(0f, 0.14f, u) * SmoothStep01(0f, 0.14f, 1f - u);
+                    float flow = 0.5f + 0.5f * Mathf.Sin((u * 8f + Mathf.Sin(v * Mathf.PI * 4f) * 0.14f) * Mathf.PI * 2f);
+                    float breakV = 0.5f + 0.5f * Mathf.Sin((v * 3f + u * 2f) * Mathf.PI * 2f);
+                    float wisps = Mathf.Pow(Mathf.Clamp01(flow), 2.8f) * (0.48f + 0.52f * breakV);
+                    float droplets = Mathf.Pow(PeriodicCaustic(u, v, 6f, 31f), 3.0f);
+                    float a = sideFade * Mathf.Clamp01(wisps * 0.90f + droplets * 0.58f);
+                    Color col = Color.Lerp(Hex("#DCF9FF"), PureWhite, Mathf.Clamp01(wisps + droplets));
+                    col.a = a;
+                    px[y * size + x] = col;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeSplashRingTexture(int size = 128)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var px = new Color[size * size];
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    // Soft radially feathered misty foam cushion (zero crisp scalloped "fried-egg" donut!)
+                    float softGlow = Mathf.Clamp01(1f - r);
+                    softGlow = softGlow * softGlow * 0.65f;
+                    float ring = Mathf.Exp(-Mathf.Pow((r - 0.52f) / 0.22f, 2f)) * 0.45f;
+                    float fade = SmoothStep01(1.0f, 0.72f, r);
+                    Color c = Color.Lerp(Hex("#CBEFFF"), PureWhite, Mathf.Clamp01(softGlow + ring));
+                    c.a = Mathf.Clamp01(softGlow + ring) * fade;
+                    px[y * size + x] = c;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeMistPuffTexture(int size = 128)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var px = new Color[size * size];
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    // Fluffy stylized cartoon cloud-mist puff (rounded silhouette, soft feathered rim!)
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = SmoothStep01(0.96f, 0.48f, r) * 0.88f;
+                    float topShade = Mathf.Clamp01(dy * 0.35f + 0.65f);
+                    Color c = Color.Lerp(Hex("#D8F0FA"), PureWhite, topShade);
+                    c.a = a;
+                    px[y * size + x] = c;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        public static Texture2D MakeWaterSideTexture(int size = 64)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Repeat;
+            var px = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = y / (float)(size - 1); // 0 = bottom, 1 = top meniscus
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    float wave = 0.5f + 0.5f * Mathf.Sin((u * 2f + v * 0.6f) * Mathf.PI * 2f);
+                    float band = SmoothStep01(0.75f, 1.0f, v) * 0.38f + wave * 0.14f;
+                    Color c = Color.Lerp(new Color(0.55f, 0.72f, 0.84f, 1f), PureWhite, Mathf.Clamp01(v * 0.45f + band));
+                    c.a = 0.90f;
+                    px[y * size + x] = c;
+                }
+            }
+            tex.SetPixels(px);
+            tex.Apply(false, false);
+            return tex;
+        }
 
         /// <summary>Creates a crisp 9-sliced rounded pill/circle Sprite for pastel uGUI styling.</summary>
         public static Sprite MakeRoundedSprite(int size, float radius, Color fill, Color border, float borderPx)
