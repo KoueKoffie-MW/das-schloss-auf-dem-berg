@@ -82,17 +82,8 @@ namespace Schloss
         private Transform _starRoot;
         private Light _wandLight;
 
-        // Runtime lookups
-        private class SlideRt { public SlideBlockData def; public GameObject go; public float t, targetT; public Renderer glow; public float hintTimer; }
-        private class ElevRt  { public ElevatorData def; public GameObject platform; public Transform wheelHub; public float t, targetT, spinTimer, hintTimer; }
-        private class BridgeRt { public BridgeData def; public List<GameObject> slats = new List<GameObject>(); public Transform wheelHub; public float t, targetT, spinTimer, hintTimer; }
-        private class ChestRt { public ChestData def; public GameObject go; public Transform lidTr; public Quaternion lidBaseRot = Quaternion.identity; public float lidAngle, targetLidAngle; public GameObject halo; public GameObject crown; public float crownBaseY; }
-        private class CreatureRt { public CreatureData def; public Transform visualTr; public Transform wingL, wingR, tail; public Quaternion wingLBase, wingRBase, tailBase; public float baseY, phase, reactTimer; }
-        private class PropRt { public PropData def; public Transform tr; public Transform swingSeat; public Quaternion seatBaseRot = Quaternion.identity; public float shakeTimer; }
-        private class BubbleRt { public Transform tr; public float x, y, z, speedY, phase; }
-        private class DropRt { public Transform tr; public float bx, bz, topY, botY, t, speed, off; public RampDir face; }
-        private class ParticleRt { public Transform tr; public Renderer rend; public Vector3 vel; public float age, life, baseScale, gravity, spin; public Color color; }
-        private class CloudRt { public Transform tr; public float angle, radius, y, speed, phase; }
+        private readonly DioramaWorldBuilder _worldBuilder = new DioramaWorldBuilder();
+        private DioramaParticles _particles;
 
         private readonly Dictionary<string, SlideRt> _slides = new Dictionary<string, SlideRt>();
         private readonly Dictionary<string, ElevRt> _elevs = new Dictionary<string, ElevRt>();
@@ -125,9 +116,7 @@ namespace Schloss
         private Texture2D _skySunsetTex;
         private Texture2D _skyStarlightTex;
         private Vector3 _castleWorldPos;
-        private readonly List<BubbleRt> _bubbles = new List<BubbleRt>();
         private readonly List<DropRt> _drops = new List<DropRt>();
-        private readonly List<ParticleRt> _particles = new List<ParticleRt>();
         private readonly List<CloudRt> _clouds = new List<CloudRt>();
         private readonly List<Renderer> _starRends = new List<Renderer>();
 
@@ -149,7 +138,7 @@ namespace Schloss
         private readonly Dictionary<OutfitId, GameObject> _outfitGroups = new Dictionary<OutfitId, GameObject>();
         private float _px, _pz, _pElev = 1f, _pDirX, _pDirZ = 1f, _walkPhase, _twirlTimer;
         private bool _pMoving;
-        private readonly List<Vector2Int> _path = new List<Vector2Int>();
+        private readonly List<Vector2> _path = new List<Vector2>();
         private string _ridingElevId;
         private string _ridingSlideId;
         private HitInfo? _pendingAction;
@@ -196,12 +185,30 @@ namespace Schloss
 
         private void Awake()
         {
+            if (Application.isPlaying)
+                Application.targetFrameRate = 60;
             EnsureInitialized();
+        }
+
+        private void OnApplicationPause(bool pauseStatus)
+        {
+            if (pauseStatus && _initialized) SaveState();
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus && _initialized) SaveState();
+        }
+
+        private void OnApplicationQuit()
+        {
+            if (_initialized) SaveState();
         }
 
         public void EnsureInitialized()
         {
             if (_initialized) return;
+            _particles = new DioramaParticles(SafeDestroy);
 
             if (_audio == null) _audio = GetComponent<DioramaAudio>();
             if (_dollhouse == null) _dollhouse = GetComponent<CastleDollhouse3D>();
@@ -295,9 +302,9 @@ namespace Schloss
             _skyMat            = RenderSettings.skybox;
 
             // Rich 3-stop gradient sky backdrops for vivid figure-ground separation in Morning, Sunset & Starlight!
-            _skyMorningTex   = MakeSkyGradientTex(Palette.Hex("#5BB4F0"), Palette.Hex("#9AD4FA"), Palette.Hex("#E3F4FF"));
-            _skySunsetTex    = MakeSkyGradientTex(Palette.Hex("#2B2F70"), Palette.Hex("#A86488"), Palette.Hex("#FFBA6A"));
-            _skyStarlightTex = MakeSkyGradientTex(Palette.Hex("#1D2158"), Palette.Hex("#383F8C"), Palette.Hex("#6462A8"));
+            _skyMorningTex   = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#5BB4F0"), Palette.Hex("#9AD4FA"), Palette.Hex("#E3F4FF"));
+            _skySunsetTex    = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#2B2F70"), Palette.Hex("#A86488"), Palette.Hex("#FFBA6A"));
+            _skyStarlightTex = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#1D2158"), Palette.Hex("#383F8C"), Palette.Hex("#6462A8"));
             _skyMorningMat   = CloneTransparentUnlit(_skyMorningTex, Palette.PureWhite, 1f, _sharedMaterials);
             _skySunsetMat    = CloneTransparentUnlit(_skySunsetTex, Palette.PureWhite, 1f, _sharedMaterials);
             _skyStarlightMat = CloneTransparentUnlit(_skyStarlightTex, Palette.PureWhite, 1f, _sharedMaterials);
@@ -462,101 +469,22 @@ namespace Schloss
 
         private void BuildAmbientClouds()
         {
-            for (int i = 0; i < 8; i++)
-            {
-                var g = new GameObject("Cloud_" + i);
-                g.transform.SetParent(_cloudRoot, false);
-                var puffs = new (Vector3 pos, Vector3 scl)[]
-                {
-                    (Vector3.zero, new Vector3(2.2f, 1.35f, 1.9f)),
-                    (new Vector3(-1.0f, -0.18f, 0.1f), new Vector3(1.5f, 1.0f, 1.4f)),
-                    (new Vector3(1.0f, -0.14f, -0.1f), new Vector3(1.6f, 1.05f, 1.5f)),
-                    (new Vector3(0.32f, 0.45f, 0.12f), new Vector3(1.25f, 0.9f, 1.15f)),
-                };
-                foreach (var (pos, scl) in puffs)
-                {
-                    var s = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    s.transform.SetParent(g.transform, false);
-                    s.transform.localPosition = pos;
-                    s.transform.localScale = scl;
-                    s.GetComponent<Renderer>().sharedMaterial = _cloudMat;
-                    var hp = s.AddComponent<HitProxy>();
-                    hp.info = new HitInfo { kind = HitKind.Cloud, id = "cloud_" + i };
-                }
-
-                float angle = (i / 8f) * Mathf.PI * 2f;
-                float radius = 12.5f + (i % 3) * 3.0f;
-                float y = -1.2f + (i % 4) * 1.4f;
-                g.transform.localScale = Vector3.one * (0.85f + (i % 3) * 0.2f);
-                g.transform.position = new Vector3(Mathf.Cos(angle) * radius, y, Mathf.Sin(angle) * radius);
-                _clouds.Add(new CloudRt { tr = g.transform, angle = angle, radius = radius, y = y, speed = 0.018f + (i % 3) * 0.006f, phase = i * 1.3f });
-            }
+            _worldBuilder.BuildAmbientClouds(_cloudRoot, _cloudMat, _clouds);
         }
 
         private void BuildStarfield()
         {
-            var starMat = CloneTransparentUnlit(null, Palette.Hex("#FFF3C4"), 0f, _sharedMaterials);
-            for (int i = 0; i < 120; i++)
-            {
-                var st = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                st.name = "Star_" + i;
-                SafeDestroy(st.GetComponent<Collider>());
-                st.transform.SetParent(_starRoot, false);
-                float r = 28f + UnityEngine.Random.Range(0f, 16f);
-                float theta = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-                float yDir = UnityEngine.Random.Range(-0.55f, 0.65f);
-                float horiz = Mathf.Sqrt(Mathf.Max(0.05f, 1f - yDir * yDir));
-                st.transform.position = new Vector3(
-                    Mathf.Cos(theta) * horiz * r,
-                    yDir * r + 2.0f,
-                    Mathf.Sin(theta) * horiz * r
-                );
-                st.transform.localScale = Vector3.one * UnityEngine.Random.Range(0.11f, 0.44f);
-                var rend = st.GetComponent<Renderer>();
-                rend.sharedMaterial = starMat;
-                _starRends.Add(rend);
-            }
-
-            // Cool pale-blue back-edge moonlight rim lights separating dark roofs WITHOUT washing out the front!
-            var rimGo = new GameObject("MoonRimLight");
-            rimGo.transform.SetParent(_starRoot, false);
-            rimGo.transform.rotation = Quaternion.Euler(14f, 158f, 0f);
-            _moonRimLight = rimGo.AddComponent<Light>();
-            _moonRimLight.type = LightType.Directional;
-            _moonRimLight.color = Palette.Hex("#B8D0FF");
-            _moonRimLight.intensity = 0.95f;
-            _moonRimLight.shadows = LightShadows.None;
-            _moonRimLight.enabled = false;
-
-            var rimLeftGo = new GameObject("MoonRimLeftLight");
-            rimLeftGo.transform.SetParent(_starRoot, false);
-            rimLeftGo.transform.rotation = Quaternion.Euler(14f, -148f, 0f);
-            _moonRimLeftLight = rimLeftGo.AddComponent<Light>();
-            _moonRimLeftLight.type = LightType.Directional;
-            _moonRimLeftLight.color = Palette.Hex("#84A2EC");
-            _moonRimLeftLight.intensity = 0.52f;
-            _moonRimLeftLight.shadows = LightShadows.None;
-            _moonRimLeftLight.enabled = false;
-
-            // Cozy storybook glowing Moon with smooth radial-gradient halo quad (NO hard bullseye ring!)
-            _moonGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            _moonGo.name = "StarlightMoon";
-            SafeDestroy(_moonGo.GetComponent<Collider>());
-            _moonGo.transform.SetParent(_starRoot, false);
-            _moonGo.transform.position = new Vector3(-16.5f, 4.8f, -19.5f);
-            _moonGo.transform.localScale = Vector3.one * 2.9f;
-            _moonGo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.Hex("#FFF3C2"), 0.98f, _sharedMaterials);
-
-            _moonGlowTex = MakeMoonGlowTex(128);
-            _moonHaloGo = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            _moonHaloGo.name = "StarlightMoonHalo";
-            SafeDestroy(_moonHaloGo.GetComponent<Collider>());
-            _moonHaloGo.transform.SetParent(_starRoot, false);
-            _moonHaloGo.transform.position = new Vector3(-16.5f, 4.8f, -19.5f);
-            _moonHaloGo.transform.localScale = Vector3.one * 10.5f;
-            _moonHaloGo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(_moonGlowTex, Palette.PureWhite, 1f, _sharedMaterials);
-            _moonGo.SetActive(false);
-            _moonHaloGo.SetActive(false);
+            _worldBuilder.BuildStarfield(
+                _starRoot,
+                _sharedMaterials,
+                CloneTransparentUnlit,
+                SafeDestroy,
+                _starRends,
+                out _moonRimLight,
+                out _moonRimLeftLight,
+                out _moonGo,
+                out _moonHaloGo,
+                out _moonGlowTex);
         }
 
         private GameObject LoadModelPrefab(string name)
@@ -1074,6 +1002,7 @@ namespace Schloss
             _unlockedOutfits.Clear();
             _unlockedOutfits.Add(OutfitId.starter);
             _equippedOutfit = OutfitId.starter;
+            ApplyAnsunetOutfit(_equippedOutfit);
             _openedChests.Clear();
             _collectedRoses.Clear();
             _pluckedPatches.Clear();
@@ -1085,6 +1014,17 @@ namespace Schloss
             _audio.SetMusicForDiorama(_currentId);
             SaveState();
             EmitHud();
+        }
+
+        public List<Vector2> VerifyPath(float sx, float sz, int tx, int tz) => FindPath(sx, sz, tx, tz);
+        public bool IsOutfitGroupActive(OutfitId id) => _outfitGroups.TryGetValue(id, out var go) && go != null && go.activeSelf;
+        public void PreviewSnapSlideBlock(string id)
+        {
+            if (!_slides.TryGetValue(id, out var rt)) return;
+            rt.t = rt.targetT;
+            int x = rt.def.extended ? rt.def.bx : rt.def.ax;
+            int z = rt.def.extended ? rt.def.bz : rt.def.az;
+            rt.go.transform.localPosition = GridToWorld(x, z, rt.def.elev);
         }
 
         public HudSnapshot GetSnapshot()
@@ -1188,8 +1128,13 @@ namespace Schloss
             for (int i = _worldRoot.childCount - 1; i >= 0; i--)
                 SafeDestroy(_worldRoot.GetChild(i).gameObject);
 
-            foreach (var b in _bubbles) if (b.tr != null) SafeDestroy(b.tr.gameObject);
-            _bubbles.Clear();
+            if (_fxRoot != null)
+            {
+                for (int i = _fxRoot.childCount - 1; i >= 0; i--)
+                    if (_fxRoot.GetChild(i).name == "Bubble")
+                        SafeDestroy(_fxRoot.GetChild(i).gameObject);
+            }
+            _particles?.ClearBubbles();
             ClearMaterialBucket(_worldMaterials);
             _slides.Clear();
             _elevs.Clear();
@@ -1219,61 +1164,48 @@ namespace Schloss
             foreach (var r in _data.roses) r.collected = _collectedRoses.Contains(r.id);
             foreach (var p in _data.pluckPatches) p.plucked = _pluckedPatches.Contains(p.id);
 
-            // Tapered floating pastel stone plinth underneath (Cylinder height=2 -> top at y=0.00)
-            var plinth = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            SafeDestroy(plinth.GetComponent<Collider>());
-            plinth.transform.SetParent(_worldRoot, false);
-            plinth.transform.localPosition = new Vector3(0f, -0.45f, 0f);
-            float pr = _data.size * 0.72f;
-            plinth.transform.localScale = new Vector3(pr, 0.45f, pr);
-            plinth.GetComponent<Renderer>().sharedMaterial = _plinthMat;
-
-            // Terrain columns & 3-step marble stairs
-            for (int z = 0; z < _data.size; z++)
+            var worldCtx = new DioramaWorldBuilder.WorldContext
             {
-                for (int x = 0; x < _data.size; x++)
-                {
-                    var cell = _data.cells[z, x];
-                    if (cell.tile == TileKind.Void || cell.elev <= 0) continue;
-
-                    float colH = cell.elev * StepH;
-                    Vector3 wp = GridToWorld(x, z, cell.elev);
-
-                    var col = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    SafeDestroy(col.GetComponent<Collider>());
-                    col.transform.SetParent(_worldRoot, false);
-                    col.transform.localPosition = new Vector3(wp.x, colH * 0.5f - 0.06f, wp.z);
-                    col.transform.localScale = new Vector3(0.985f, colH, 0.985f);
-                    col.GetComponent<Renderer>().sharedMaterial = (x + z) % 2 == 0 ? _cliffMat : _cliffAccentMat;
-
-                    var cap = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    cap.transform.SetParent(_worldRoot, false);
-                    cap.transform.localPosition = new Vector3(wp.x, wp.y - 0.07f, wp.z);
-                    cap.transform.localScale = new Vector3(1.035f, 0.14f, 1.035f);
-                    cap.GetComponent<Renderer>().sharedMaterial = _tileMats[cell.tile];
-                    var hp = cap.AddComponent<HitProxy>();
-                    hp.info = new HitInfo { kind = cell.tile == TileKind.Water ? HitKind.Water : HitKind.Tile, x = x, z = z, elev = cell.elev };
-
-                    if (cell.ramp != RampDir.None)
-                        BuildStaircase(wp, x, z, cell.elev, cell.ramp);
-                }
-            }
-
-            // Waterfalls
-            foreach (var wf in _data.waterfalls) BuildWaterfall(wf);
-
-            // Captain Toad Toys
-            foreach (var sb in _data.slideBlocks) BuildSlideBlock(sb);
-            foreach (var el in _data.elevators) BuildElevator(el);
-            foreach (var br in _data.bridges) BuildBridge(br);
-            foreach (var pl in _data.pluckPatches) if (!pl.plucked) BuildPluckRibbon(pl);
-
-            // Roses, Chests, Creatures, Props, 3D Pink Castle
-            foreach (var r in _data.roses) if (!r.collected) BuildRose(r);
-            foreach (var c in _data.chests) BuildChest(c);
-            foreach (var cr in _data.creatures) BuildCreature(cr);
-            foreach (var prp in _data.props) BuildProp(prp);
-            if (_data.castle != null) Build3DPinkCastle(_data.castle);
+                worldRoot = _worldRoot,
+                plinthMat = _plinthMat,
+                cliffMat = _cliffMat,
+                cliffAccentMat = _cliffAccentMat,
+                stepMat = _stepMat,
+                cloudMat = _cloudMat,
+                goldMat = _goldMat,
+                waterfallSheetMat = _waterfallSheetMat,
+                waterfallDropMat = _waterfallDropMat,
+                tileMats = _tileMats,
+                sharedMaterials = _sharedMaterials,
+                worldMaterials = _worldMaterials,
+                slides = _slides,
+                elevs = _elevs,
+                bridges = _bridges,
+                plucks = _plucks,
+                roses = _roses,
+                chests = _chests,
+                creatures = _creatures,
+                props = _props,
+                lanternLights = _lanternLights,
+                castleLanternLights = _castleLanternLights,
+                castleFlags = _castleFlags,
+                castleWindowMats = _castleWindowMats,
+                castleDoorMats = _castleDoorMats,
+                castleFlagMats = _castleFlagMats,
+                castleClockMats = _castleClockMats,
+                drops = _drops,
+                gridToWorld = GridToWorld,
+                cloneLit = (tpl, col, sm, em, emStr) => CloneLit(tpl, col, sm, em, emStr, _worldMaterials),
+                cloneTransparentUnlit = CloneTransparentUnlit,
+                normalizeModelMaterials = NormalizeModelMaterials,
+                loadModelPrefab = LoadModelPrefab,
+                addContactShadow = AddContactShadow,
+                safeDestroy = SafeDestroy,
+            };
+            _worldBuilder.BuildDioramaWorld(_data, worldCtx);
+            _castleWorldPos = worldCtx.castleWorldPos;
+            _castlePortalLight = worldCtx.castlePortalLight;
+            _castleSpireLight = worldCtx.castleSpireLight;
 
             // Soap Bubbles
             for (int i = 0; i < 10; i++) SpawnBubble();
@@ -1297,590 +1229,6 @@ namespace Schloss
             ApplyTimeOfDay(false);
         }
 
-        private void BuildStaircase(Vector3 wp, int x, int z, int elev, RampDir dir)
-        {
-            var g = new GameObject("Stairs");
-            g.transform.SetParent(_worldRoot, false);
-            g.transform.localPosition = wp;
-            for (int s = 0; s < 3; s++)
-            {
-                float sh = ((s + 1) / 3f) * StepH;
-                var tread = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                tread.transform.SetParent(g.transform, false);
-                tread.transform.localPosition = new Vector3(0f, sh * 0.5f - 0.01f, 0.33f - s * 0.33f);
-                tread.transform.localScale = new Vector3(0.86f, sh, 0.34f);
-                tread.GetComponent<Renderer>().sharedMaterial = _stepMat;
-                var hp = tread.AddComponent<HitProxy>();
-                hp.info = new HitInfo { kind = HitKind.Tile, x = x, z = z, elev = elev };
-            }
-            if (dir == RampDir.S) g.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            else if (dir == RampDir.E) g.transform.localRotation = Quaternion.Euler(0f, -90f, 0f);
-            else if (dir == RampDir.W) g.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-        }
-
-        private void BuildWaterfall(WaterfallData wf)
-        {
-            Vector3 wp = GridToWorld(wf.x, wf.z, wf.topElev);
-            float dropH = wf.topElev * StepH + 1.1f;
-            var sheet = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            SafeDestroy(sheet.GetComponent<Collider>());
-            sheet.transform.SetParent(_worldRoot, false);
-            float fx = wp.x, fz = wp.z;
-            if (wf.face == RampDir.E) { fx += 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, -90f, 0f); }
-            else if (wf.face == RampDir.W) { fx -= 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, 90f, 0f); }
-            else if (wf.face == RampDir.S) { fz += 0.52f; sheet.transform.localRotation = Quaternion.Euler(0f, 180f, 0f); }
-            else { fz -= 0.52f; }
-            sheet.transform.localPosition = new Vector3(fx, wp.y - dropH * 0.5f - 0.02f, fz);
-            sheet.transform.localScale = new Vector3(0.88f, dropH, 1f);
-            sheet.GetComponent<Renderer>().sharedMaterial = _waterfallSheetMat;
-
-            for (int i = 0; i < 5; i++)
-            {
-                var dm = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                SafeDestroy(dm.GetComponent<Collider>());
-                dm.transform.SetParent(_worldRoot, false);
-                dm.transform.localScale = Vector3.one * 0.14f;
-                dm.GetComponent<Renderer>().sharedMaterial = _waterfallDropMat;
-                _drops.Add(new DropRt
-                {
-                    tr = dm.transform, bx = fx, bz = fz, topY = wp.y, botY = wp.y - dropH,
-                    t = i / 5f, speed = 0.55f + UnityEngine.Random.Range(0f, 0.25f),
-                    off = UnityEngine.Random.Range(-0.32f, 0.32f), face = wf.face,
-                });
-            }
-        }
-
-        private void BuildSlideBlock(SlideBlockData sb)
-        {
-            var g = new GameObject("SlideBlock_" + sb.id);
-            g.transform.SetParent(_worldRoot, false);
-            var hit = new HitInfo { kind = HitKind.SlideBlock, id = sb.id };
-
-            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            body.transform.SetParent(g.transform, false);
-            body.transform.localPosition = new Vector3(0f, -StepH * 0.46f, 0f);
-            body.transform.localScale = new Vector3(0.98f, StepH * 0.92f, 0.98f);
-            body.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, sb.color, 0.45f);
-            body.AddComponent<HitProxy>().info = hit;
-
-            var trim = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            trim.transform.SetParent(g.transform, false);
-            trim.transform.localPosition = new Vector3(0f, -0.06f, 0f);
-            trim.transform.localScale = new Vector3(1.04f, 0.14f, 1.04f);
-            trim.GetComponent<Renderer>().sharedMaterial = _cloudMat;
-            trim.AddComponent<HitProxy>().info = hit;
-
-            var badge = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            badge.transform.SetParent(g.transform, false);
-            badge.transform.localPosition = new Vector3(0f, 0.03f, 0f);
-            badge.transform.localScale = new Vector3(0.46f, 0.04f, 0.46f);
-            badge.GetComponent<Renderer>().sharedMaterial = _goldMat;
-            badge.AddComponent<HitProxy>().info = hit;
-
-            int cx = sb.extended ? sb.bx : sb.ax;
-            int cz = sb.extended ? sb.bz : sb.az;
-            g.transform.localPosition = GridToWorld(cx, cz, sb.elev);
-            _slides[sb.id] = new SlideRt { def = sb, go = g, t = sb.extended ? 1f : 0f, targetT = sb.extended ? 1f : 0f, glow = badge.GetComponent<Renderer>() };
-        }
-
-        private void BuildElevator(ElevatorData el)
-        {
-            var plat = new GameObject("Elevator_" + el.id);
-            plat.transform.SetParent(_worldRoot, false);
-            var hit = new HitInfo { kind = HitKind.Elevator, id = el.id };
-
-            var disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            disc.transform.SetParent(plat.transform, false);
-            disc.transform.localPosition = new Vector3(0f, -0.08f, 0f);
-            disc.transform.localScale = new Vector3(1.1f, 0.08f, 1.1f);
-            disc.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.FlowerPink, 0.4f);
-            disc.AddComponent<HitProxy>().info = hit;
-
-            for (int i = 0; i < 6; i++)
-            {
-                float a = (i / 6f) * Mathf.PI * 2f;
-                var p = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                SafeDestroy(p.GetComponent<Collider>());
-                p.transform.SetParent(plat.transform, false);
-                p.transform.localPosition = new Vector3(Mathf.Cos(a) * 0.46f, -0.04f, Mathf.Sin(a) * 0.46f);
-                p.transform.localScale = new Vector3(0.32f, 0.14f, 0.32f);
-                p.GetComponent<Renderer>().sharedMaterial = _stepMat;
-            }
-
-            plat.transform.localPosition = GridToWorld(el.x, el.z, el.currentUp ? el.highElev : el.lowElev);
-
-            // Guide crystal pillar
-            float trackH = (el.highElev - el.lowElev + 1.2f) * StepH;
-            var track = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            SafeDestroy(track.GetComponent<Collider>());
-            track.transform.SetParent(_worldRoot, false);
-            var tb = GridToWorld(el.x, el.z, el.lowElev);
-            track.transform.localPosition = new Vector3(tb.x, tb.y + trackH * 0.5f - StepH * 0.8f, tb.z);
-            track.transform.localScale = new Vector3(0.18f, trackH * 0.5f, 0.18f);
-            track.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.StepMarble, 0.55f, _worldMaterials);
-
-            var hub = BuildFlowerWheel(el.wheelX, el.wheelZ, el.wheelElev, new HitInfo { kind = HitKind.ElevWheel, id = el.id });
-            _elevs[el.id] = new ElevRt { def = el, platform = plat, wheelHub = hub, t = el.currentUp ? 1f : 0f, targetT = el.currentUp ? 1f : 0f };
-        }
-
-        private void BuildBridge(BridgeData br)
-        {
-            var rt = new BridgeRt { def = br, t = br.open ? 1f : 0f, targetT = br.open ? 1f : 0f };
-            foreach (var tile in br.tiles)
-            {
-                Vector3 wp = GridToWorld(tile.x, tile.y, tile.z);
-                for (int i = 0; i < 6; i++)
-                {
-                    var slat = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    slat.transform.SetParent(_worldRoot, false);
-                    slat.transform.localPosition = new Vector3(wp.x, wp.y - 0.06f, wp.z - 0.4f + i * 0.16f);
-                    slat.transform.localScale = br.open ? new Vector3(0.96f, 0.12f, 0.16f) : Vector3.one * 0.01f;
-                    slat.SetActive(br.open);
-                    slat.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.Rainbow[i % Palette.Rainbow.Length], 0.5f, Palette.Rainbow[i % Palette.Rainbow.Length], 0.25f);
-                    slat.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Tile, x = tile.x, z = tile.y, elev = tile.z };
-                    rt.slats.Add(slat);
-                }
-            }
-            rt.wheelHub = BuildFlowerWheel(br.wheelX, br.wheelZ, br.wheelElev, new HitInfo { kind = HitKind.BridgeWheel, id = br.id });
-            _bridges[br.id] = rt;
-        }
-
-        private Transform BuildFlowerWheel(int x, int z, int elev, HitInfo hit)
-        {
-            var g = new GameObject("Wheel_" + hit.id);
-            g.transform.SetParent(_worldRoot, false);
-            g.transform.localPosition = GridToWorld(x, z, elev);
-
-            var post = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            post.transform.SetParent(g.transform, false);
-            post.transform.localPosition = new Vector3(0f, 0.36f, 0f);
-            post.transform.localScale = new Vector3(0.18f, 0.36f, 0.18f);
-            post.GetComponent<Renderer>().sharedMaterial = _goldMat;
-            post.AddComponent<HitProxy>().info = hit;
-
-            var hub = new GameObject("Hub").transform;
-            hub.SetParent(g.transform, false);
-            hub.localPosition = new Vector3(0f, 0.74f, 0f);
-            var center = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            center.transform.SetParent(hub, false);
-            center.transform.localScale = Vector3.one * 0.26f;
-            center.GetComponent<Renderer>().sharedMaterial = _goldMat;
-            center.AddComponent<HitProxy>().info = hit;
-
-            var petalMat = CloneLit(_cliffMat, Palette.FlowerPink, 0.45f, Palette.RibbonGlow, 0.25f);
-            for (int i = 0; i < 6; i++)
-            {
-                float a = (i / 6f) * Mathf.PI * 2f;
-                var knob = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                knob.transform.SetParent(hub, false);
-                knob.transform.localPosition = new Vector3(Mathf.Cos(a) * 0.32f, 0f, Mathf.Sin(a) * 0.32f);
-                knob.transform.localScale = Vector3.one * 0.18f;
-                knob.GetComponent<Renderer>().sharedMaterial = petalMat;
-                knob.AddComponent<HitProxy>().info = hit;
-            }
-            return hub;
-        }
-
-        private void BuildPluckRibbon(PluckData pl)
-        {
-            var g = new GameObject("Pluck_" + pl.id);
-            g.transform.SetParent(_worldRoot, false);
-            g.transform.localPosition = GridToWorld(pl.x, pl.z, pl.elev);
-            var hit = new HitInfo { kind = HitKind.Pluck, id = pl.id };
-
-            var mound = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            SafeDestroy(mound.GetComponent<Collider>());
-            mound.transform.SetParent(g.transform, false);
-            mound.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-            mound.transform.localScale = new Vector3(0.46f, 0.22f, 0.46f);
-            mound.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.SoilMound, 0.1f);
-
-            var stem = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            stem.transform.SetParent(g.transform, false);
-            stem.transform.localPosition = new Vector3(0f, 0.18f, 0f);
-            stem.transform.localScale = new Vector3(0.10f, 0.14f, 0.10f);
-            stem.GetComponent<Renderer>().sharedMaterial = CloneLit(_cliffMat, Palette.StemGreen, 0.2f);
-            stem.AddComponent<HitProxy>().info = hit;
-
-            var bowMat = CloneLit(_cliffMat, Palette.RibbonPink, 0.4f, Palette.RibbonGlow, 0.28f);
-            for (int side = -1; side <= 1; side += 2)
-            {
-                var loop = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                loop.transform.SetParent(g.transform, false);
-                loop.transform.localPosition = new Vector3(side * 0.13f, 0.36f, 0f);
-                loop.transform.localScale = new Vector3(0.24f, 0.16f, 0.14f);
-                loop.GetComponent<Renderer>().sharedMaterial = bowMat;
-                loop.AddComponent<HitProxy>().info = hit;
-            }
-            var gem = CreateShapeGO("Gem", MeshHelper.Octahedron(), true);
-            gem.transform.SetParent(g.transform, false);
-            gem.transform.localPosition = new Vector3(0f, 0.36f, 0f);
-            gem.transform.localScale = Vector3.one * 0.16f;
-            gem.GetComponent<Renderer>().sharedMaterial = _goldMat;
-            gem.AddComponent<HitProxy>().info = hit;
-
-            _plucks[pl.id] = g;
-        }
-
-        private void BuildRose(RoseData r)
-        {
-            var g = new GameObject("Rose_" + r.id);
-            g.transform.SetParent(_worldRoot, false);
-            g.transform.localPosition = GridToWorld(r.x, r.z, r.elev) + Vector3.up * 0.14f;
-            var col = g.AddComponent<SphereCollider>();
-            col.center = new Vector3(0f, 0.30f, 0f);
-            col.radius = 0.38f;
-            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Rose, id = r.id, x = r.x, z = r.z };
-
-            var prefab = LoadModelPrefab("rose_3d");
-            if (prefab != null)
-            {
-                var inst = Instantiate(prefab, g.transform, false);
-                inst.transform.localScale = Vector3.one * 0.92f;
-                NormalizeModelMaterials(inst);
-            }
-            _roses[r.id] = g;
-        }
-
-        private void BuildChest(ChestData c)
-        {
-            float s = c.isCrownFinale ? 1.22f : 1.0f;
-            var g = new GameObject("Chest_" + c.id);
-            g.transform.SetParent(_worldRoot, false);
-            Vector3 wp = GridToWorld(c.x, c.z, c.elev);
-            g.transform.localPosition = wp;
-            var col = g.AddComponent<BoxCollider>();
-            col.center = new Vector3(0f, 0.36f * s, 0f);
-            col.size = new Vector3(0.84f * s, 0.72f * s, 0.62f * s);
-            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Chest, id = c.id, x = c.x, z = c.z };
-
-            Transform lidTr = null;
-            Quaternion lidBaseRot = Quaternion.identity;
-            var prefab = LoadModelPrefab("chest_3d");
-            if (prefab != null)
-            {
-                var inst = Instantiate(prefab, g.transform, false);
-                inst.transform.localScale = inst.transform.localScale * s;
-                NormalizeModelMaterials(inst);
-                lidTr = FindChildDeep(inst.transform, "Lid");
-                if (lidTr != null)
-                {
-                    lidBaseRot = lidTr.localRotation;
-                    if (c.opened) lidTr.localRotation = lidBaseRot * Quaternion.Euler(-105f, 0f, 0f);
-                }
-            }
-
-            GameObject halo = null, crown = null;
-            if (!c.opened)
-            {
-                halo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                SafeDestroy(halo.GetComponent<Collider>());
-                halo.transform.SetParent(_worldRoot, false);
-                halo.transform.localPosition = wp + Vector3.up * 0.03f;
-                halo.transform.localScale = new Vector3(0.92f, 0.015f, 0.92f);
-                halo.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, c.isCrownFinale ? Palette.GoldAccent : Palette.FlowerPink, 0.55f, _worldMaterials);
-
-                if (c.isCrownFinale)
-                {
-                    crown = CreateShapeGO("CrownGem", MeshHelper.Octahedron());
-                    crown.transform.SetParent(_worldRoot, false);
-                    crown.transform.localPosition = wp + Vector3.up * 0.96f;
-                    crown.transform.localScale = Vector3.one * 0.24f;
-                    crown.GetComponent<Renderer>().sharedMaterial = _goldMat;
-                }
-            }
-            float startAng = c.opened ? -105f : 0f;
-            _chests[c.id] = new ChestRt { def = c, go = g, lidTr = lidTr, lidBaseRot = lidBaseRot, lidAngle = startAng, targetLidAngle = startAng, halo = halo, crown = crown, crownBaseY = wp.y + 1.48f };
-        }
-
-        private void BuildCreature(CreatureData cr)
-        {
-            var g = new GameObject("Creature_" + cr.id);
-            g.transform.SetParent(_worldRoot, false);
-            g.transform.localPosition = GridToWorld(cr.x, cr.z, cr.elev);
-            AddContactShadow(g.transform, 0.65f * cr.scale);
-
-            var col = g.AddComponent<SphereCollider>();
-            col.center = new Vector3(0f, 0.45f * cr.scale, 0f);
-            col.radius = 0.48f * cr.scale;
-            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Creature, id = cr.id, x = Mathf.RoundToInt(cr.x), z = Mathf.RoundToInt(cr.z), voiceKey = cr.voiceKey };
-
-            Transform visualTr = g.transform;
-            Transform wingL = null, wingR = null, tail = null;
-            Quaternion wingLBase = Quaternion.identity, wingRBase = Quaternion.identity, tailBase = Quaternion.identity;
-            float baseY = cr.isFairy ? 0.55f : 0f;
-
-            var prefab = LoadModelPrefab("creature_" + cr.sprite);
-            if (prefab != null)
-            {
-                var pivot = new GameObject("CreaturePivot");
-                pivot.transform.SetParent(g.transform, false);
-                pivot.transform.localPosition = new Vector3(0f, baseY, 0f);
-                pivot.transform.localRotation = Quaternion.Euler(0f, 25f, 0f);
-                var inst = Instantiate(prefab, pivot.transform, false);
-                inst.transform.localScale = inst.transform.localScale * cr.scale;
-                NormalizeModelMaterials(inst);
-                visualTr = pivot.transform;
-                wingL = FindChildDeep(inst.transform, "WingL");
-                wingR = FindChildDeep(inst.transform, "WingR");
-                tail  = FindChildDeep(inst.transform, "Tail");
-                if (wingL != null) wingLBase = wingL.localRotation;
-                if (wingR != null) wingRBase = wingR.localRotation;
-                if (tail != null) tailBase = tail.localRotation;
-            }
-            _creatures[cr.id] = new CreatureRt { def = cr, visualTr = visualTr, wingL = wingL, wingR = wingR, tail = tail, wingLBase = wingLBase, wingRBase = wingRBase, tailBase = tailBase, baseY = baseY, phase = UnityEngine.Random.Range(0f, 6.28f) };
-        }
-
-        private void BuildProp(PropData p)
-        {
-            var g = new GameObject("Prop_" + p.id);
-            g.transform.SetParent(_worldRoot, false);
-            Vector3 wp = GridToWorld(p.x, p.z, p.elev);
-            g.transform.localPosition = wp;
-
-            var col = g.AddComponent<CapsuleCollider>();
-            col.center = new Vector3(0f, 0.65f * p.scale, 0f);
-            col.radius = 0.45f * p.scale;
-            col.height = 1.3f * p.scale;
-            g.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Prop, id = p.id, propKind = p.kind, x = Mathf.RoundToInt(p.x), z = Mathf.RoundToInt(p.z), elev = p.elev };
-
-            Transform swingSeat = null;
-            Quaternion seatBaseRot = Quaternion.identity;
-            var prefab = LoadModelPrefab("prop_" + p.kind);
-            if (prefab != null)
-            {
-                var pivot = new GameObject("PropPivot");
-                pivot.transform.SetParent(g.transform, false);
-                var inst = Instantiate(prefab, pivot.transform, false);
-                inst.transform.localScale = inst.transform.localScale * p.scale;
-                NormalizeModelMaterials(inst);
-                if (p.kind == "magic_swing")
-                {
-                    swingSeat = FindChildDeep(inst.transform, "Seat");
-                    if (swingSeat != null) seatBaseRot = swingSeat.localRotation;
-                }
-            }
-            _props[p.id] = new PropRt { def = p, tr = g.transform, swingSeat = swingSeat, seatBaseRot = seatBaseRot };
-
-            if (p.kind == "decor_lantern")
-            {
-                var lGo = new GameObject("LanternLight");
-                lGo.transform.SetParent(g.transform, false);
-                lGo.transform.localPosition = new Vector3(0.24f * p.scale, 0.85f * p.scale, 0f);
-                var light = lGo.AddComponent<Light>();
-                light.type = LightType.Point;
-                light.color = Palette.WandLight;
-                light.range = 3.0f;
-                light.intensity = 0.35f;
-                _lanternLights.Add(light);
-            }
-        }
-
-        private void Build3DPinkCastle(CastleData cfg)
-        {
-            var castle = new GameObject("FairytalePinkCastle3D");
-            castle.transform.SetParent(_worldRoot, false);
-            castle.transform.localPosition = GridToWorld(cfg.x, cfg.z, cfg.elev);
-            _castleWorldPos = castle.transform.position;
-
-            var castlePrefab = LoadModelPrefab("castle_3d");
-            if (castlePrefab != null)
-            {
-                // Wrap FBX root in a Pivot child to avoid -90 deg X tip-over issues
-                var pivot = new GameObject("CastlePivot");
-                pivot.transform.SetParent(castle.transform, false);
-                var inst = Instantiate(castlePrefab, pivot.transform, false);
-                inst.name = "Castle3DVisual";
-                NormalizeModelMaterials(inst);
-
-                // Track sapphire-to-amber window panes & rosewood golden royal door for dynamic ToD glow
-                foreach (var rend in inst.GetComponentsInChildren<Renderer>(true))
-                {
-                    foreach (var m in rend.sharedMaterials)
-                    {
-                        if (m == null) continue;
-                        if ((m.name.Contains("castle_glass_tex") || m.name.Contains("CastleWindowGlass") || m.name.Contains("CastleWindowGlow")) && !_castleWindowMats.Contains(m))
-                            _castleWindowMats.Add(m);
-                        else if (m.name.Contains("castle_door_tex") && !_castleDoorMats.Contains(m))
-                            _castleDoorMats.Add(m);
-                        else if ((m.name.Contains("CastleFlagPink") || m.name.Contains("castle_flag_tex")) && !_castleFlagMats.Contains(m))
-                            _castleFlagMats.Add(m);
-                        else if (m.name.Contains("castle_clock_tex") && !_castleClockMats.Contains(m))
-                            _castleClockMats.Add(m);
-                    }
-                }
-
-                // Reparent each Flag_* mesh under a vertical-Y-aligned FlagPivot so pennants wave cleanly around the flagpole axis
-                var foundFlags = new List<Transform>();
-                foreach (var tr in inst.GetComponentsInChildren<Transform>(true))
-                {
-                    if (tr.name.StartsWith("Flag_", StringComparison.Ordinal))
-                        foundFlags.Add(tr);
-                }
-                foreach (var fl in foundFlags)
-                {
-                    var fp = new GameObject("FlagPivot_" + fl.name);
-                    fp.transform.SetParent(castle.transform, false);
-                    fp.transform.position = fl.position;
-                    fp.transform.localRotation = Quaternion.identity;
-                    fl.SetParent(fp.transform, true);
-                    _castleFlags.Add(fp.transform);
-                }
-
-                // Dedicated invisible trigger collider tightly covering ONLY the sculpted arched golden doorway
-                var gateHit = new GameObject("CastleGateTrigger");
-                gateHit.transform.SetParent(castle.transform, false);
-                gateHit.transform.localPosition = new Vector3(0f, 0.60f, 0.88f);
-                var box = gateHit.AddComponent<BoxCollider>();
-                box.size = new Vector3(0.86f, 1.18f, 0.48f);
-                gateHit.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.CastleGate, x = Mathf.RoundToInt(cfg.gateX), z = Mathf.RoundToInt(cfg.gateZ) };
-
-                // Twin warm amber entrance lantern point lights casting cozy glow pools onto door & arch!
-                foreach (var lx in new[] { -0.62f, 0.62f })
-                {
-                    var lg = new GameObject(lx < 0f ? "LanternLight_L" : "LanternLight_R");
-                    lg.transform.SetParent(castle.transform, false);
-                    lg.transform.localPosition = new Vector3(lx, 0.72f, 1.18f);
-                    var ll = lg.AddComponent<Light>();
-                    ll.type = LightType.Point;
-                    ll.color = Palette.Hex("#FFAC42");
-                    ll.range = 2.6f;
-                    ll.intensity = 0.10f;
-                    _castleLanternLights.Add(ll);
-                }
-
-                // Gentle low-step bounce light (never blows out the burgundy door!)
-                var fbxGateLight = new GameObject("GateLight");
-                fbxGateLight.transform.SetParent(castle.transform, false);
-                fbxGateLight.transform.localPosition = new Vector3(0f, 0.45f, 1.55f);
-                var fbxLight = fbxGateLight.AddComponent<Light>();
-                fbxLight.type = LightType.Point;
-                fbxLight.color = Palette.Hex("#FFB85C");
-                fbxLight.range = 3.2f;
-                fbxLight.intensity = 0.20f;
-                _castlePortalLight = fbxLight;
-
-                var sLight = new GameObject("SpireGlowLight");
-                sLight.transform.SetParent(castle.transform, false);
-                sLight.transform.localPosition = new Vector3(0f, 2.85f, 1.38f);
-                var sl = sLight.AddComponent<Light>();
-                sl.type = LightType.Point;
-                sl.color = Palette.Hex("#FFC870");
-                sl.range = 4.0f;
-                sl.intensity = 0.15f;
-                _castleSpireLight = sl;
-                return;
-            }
-
-            // Fallback primitive castle if FBX is somehow missing
-            var wallMat = CloneLit(_cliffMat, Palette.CastleCream, 0.3f);
-            var trimMat = CloneLit(_cliffMat, Palette.CastleTrim, 0.35f);
-            var roofMat = CloneLit(_cliffMat, Palette.CastleRoof, 0.4f);
-            var gateMat = CloneTransparentUnlit(null, Palette.GateGoldGlow, 1f, _worldMaterials);
-            var winMat  = CloneTransparentUnlit(null, Palette.WindowWarm, 1f, _worldMaterials);
-
-            // Main Keep
-            var keep = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            keep.transform.SetParent(castle.transform, false);
-            keep.transform.localPosition = new Vector3(0f, 0.92f, 0f);
-            keep.transform.localScale = new Vector3(1.9f, 1.85f, 1.35f);
-            keep.GetComponent<Renderer>().sharedMaterial = wallMat;
-
-            var band = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(band.GetComponent<Collider>());
-            band.transform.SetParent(castle.transform, false);
-            band.transform.localPosition = new Vector3(0f, 1.82f, 0f);
-            band.transform.localScale = new Vector3(2.0f, 0.16f, 1.45f);
-            band.GetComponent<Renderer>().sharedMaterial = trimMat;
-
-            // 4 Corner Turrets
-            Vector2[] corners = { new Vector2(-0.95f, -0.65f), new Vector2(0.95f, -0.65f), new Vector2(-0.95f, 0.65f), new Vector2(0.95f, 0.65f) };
-            foreach (var c in corners)
-            {
-                var tw = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                tw.transform.SetParent(castle.transform, false);
-                tw.transform.localPosition = new Vector3(c.x, 1.18f, c.y);
-                tw.transform.localScale = new Vector3(0.68f, 1.18f, 0.68f);
-                tw.GetComponent<Renderer>().sharedMaterial = trimMat;
-
-                var rf = CreateShapeGO("TurretRoof", MeshHelper.Cone(14));
-                rf.transform.SetParent(castle.transform, false);
-                rf.transform.localPosition = new Vector3(c.x, 2.84f, c.y);
-                rf.transform.localScale = new Vector3(0.92f, 1.05f, 0.92f);
-                rf.GetComponent<Renderer>().sharedMaterial = roofMat;
-
-                var ball = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                SafeDestroy(ball.GetComponent<Collider>());
-                ball.transform.SetParent(castle.transform, false);
-                ball.transform.localPosition = new Vector3(c.x, 3.42f, c.y);
-                ball.transform.localScale = Vector3.one * 0.18f;
-                ball.GetComponent<Renderer>().sharedMaterial = _goldMat;
-            }
-
-            // Tall Central Bell Tower + Flag
-            var mid = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            mid.transform.SetParent(castle.transform, false);
-            mid.transform.localPosition = new Vector3(0f, 2.0f, 0f);
-            mid.transform.localScale = new Vector3(0.94f, 1.55f, 0.94f);
-            mid.GetComponent<Renderer>().sharedMaterial = wallMat;
-
-            var midRoof = CreateShapeGO("MidRoof", MeshHelper.Cone(16));
-            midRoof.transform.SetParent(castle.transform, false);
-            midRoof.transform.localPosition = new Vector3(0f, 4.18f, 0f);
-            midRoof.transform.localScale = new Vector3(1.24f, 1.35f, 1.24f);
-            midRoof.GetComponent<Renderer>().sharedMaterial = roofMat;
-
-            var pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            SafeDestroy(pole.GetComponent<Collider>());
-            pole.transform.SetParent(castle.transform, false);
-            pole.transform.localPosition = new Vector3(0f, 5.1f, 0f);
-            pole.transform.localScale = new Vector3(0.06f, 0.34f, 0.06f);
-            pole.GetComponent<Renderer>().sharedMaterial = _goldMat;
-
-            var flag = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            SafeDestroy(flag.GetComponent<Collider>());
-            flag.transform.SetParent(castle.transform, false);
-            flag.transform.localPosition = new Vector3(0.24f, 5.26f, 0f);
-            flag.transform.localScale = new Vector3(0.48f, 0.25f, 1f);
-            flag.GetComponent<Renderer>().sharedMaterial = CloneTransparentUnlit(null, Palette.CastleFlag, 1f, _worldMaterials);
-            _castleFlags.Add(flag.transform);
-
-            // ONLY the glowing Golden Gate opens the Dollhouse (Critical Review fix: no teleport from keep wall!)
-            var gate = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            gate.transform.SetParent(castle.transform, false);
-            gate.transform.localPosition = new Vector3(0f, 0.45f, 0.72f);
-            gate.transform.localScale = new Vector3(0.68f, 0.9f, 0.12f);
-            gate.GetComponent<Renderer>().sharedMaterial = gateMat;
-            gate.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.CastleGate, x = Mathf.RoundToInt(cfg.gateX), z = Mathf.RoundToInt(cfg.gateZ) };
-
-            // Glowing arched windows
-            Vector3[] wins =
-            {
-                new Vector3(-0.5f, 1.35f, 0.69f), new Vector3(0.5f, 1.35f, 0.69f),
-                new Vector3(-0.5f, 1.35f, -0.69f), new Vector3(0.5f, 1.35f, -0.69f),
-                new Vector3(0f, 3.05f, 0.48f), new Vector3(0f, 3.05f, -0.48f),
-            };
-            foreach (var w in wins)
-            {
-                var wg = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                SafeDestroy(wg.GetComponent<Collider>());
-                wg.transform.SetParent(castle.transform, false);
-                wg.transform.localPosition = w;
-                wg.transform.localScale = new Vector3(0.22f, 0.30f, 0.08f);
-                wg.GetComponent<Renderer>().sharedMaterial = winMat;
-            }
-
-            var gLight = new GameObject("GateLight");
-            gLight.transform.SetParent(castle.transform, false);
-            gLight.transform.localPosition = new Vector3(0f, 0.8f, 1.2f);
-            var l = gLight.AddComponent<Light>();
-            l.type = LightType.Point;
-            l.color = Palette.WandLight;
-            l.range = 5f;
-            l.intensity = 1.4f;
-            _lanternLights.Add(l);
-        }
-
         private GameObject MakeBillboardSprite(string name, Texture2D tex, float width, float height)
         {
             var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -1892,83 +1240,17 @@ namespace Schloss
 
         private void SpawnBubble()
         {
-            var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            q.name = "Bubble";
-            float r = UnityEngine.Random.Range(0.45f, 0.72f);
-            q.transform.SetParent(_fxRoot, false);
-            q.transform.localScale = Vector3.one * r;
-            q.GetComponent<Renderer>().sharedMaterial = _bubbleMat;
-            q.AddComponent<HitProxy>().info = new HitInfo { kind = HitKind.Bubble };
-            float a = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-            float d = UnityEngine.Random.Range(2.0f, _data.size * 0.52f);
-            float y = UnityEngine.Random.Range(0.9f, 4.2f);
-            float x = Mathf.Cos(a) * d;
-            float z = Mathf.Sin(a) * d;
-            q.transform.localPosition = new Vector3(x, y, z);
-            _bubbles.Add(new BubbleRt { tr = q.transform, x = x, y = y, z = z, speedY = UnityEngine.Random.Range(0.28f, 0.55f), phase = UnityEngine.Random.Range(0f, 6.28f) });
+            if (_particles == null) _particles = new DioramaParticles(SafeDestroy);
+            _particles.SpawnBubble(_fxRoot, _bubbleMat, _data.size);
         }
 
         private void SpawnBurst(Vector3 pos, int count, Color[] colors)
         {
-            for (int i = 0; i < count; i++)
-            {
-                var p = CreateShapeGO("Particle", MeshHelper.Octahedron());
-                p.transform.SetParent(_fxRoot, false);
-                p.transform.localPosition = pos;
-                Color col = colors[i % colors.Length];
-                var mat = CloneTransparentUnlit(null, col, 1f);
-                var rend = p.GetComponent<Renderer>();
-                rend.sharedMaterial = mat;
-                float a = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-                float spd = UnityEngine.Random.Range(1.0f, 2.5f);
-                _particles.Add(new ParticleRt
-                {
-                    tr = p.transform, rend = rend,
-                    vel = new Vector3(Mathf.Cos(a) * spd, UnityEngine.Random.Range(1.8f, 3.8f), Mathf.Sin(a) * spd),
-                    age = 0f, life = UnityEngine.Random.Range(0.65f, 1.15f),
-                    baseScale = UnityEngine.Random.Range(0.14f, 0.22f),
-                    gravity = 5.2f, spin = UnityEngine.Random.Range(-180f, 180f), color = col,
-                });
-            }
+            if (_particles == null) _particles = new DioramaParticles(SafeDestroy);
+            _particles.SpawnBurst(_fxRoot, pos, count, colors, (tex, col, alpha) => CloneTransparentUnlit(tex, col, alpha));
         }
 
         // --- Lighting & Time of Day ---
-
-        private Texture2D MakeSkyGradientTex(Color topCol, Color midCol, Color botCol)
-        {
-            var tex = new Texture2D(2, 128, TextureFormat.RGBA32, false);
-            tex.wrapMode = TextureWrapMode.Clamp;
-            for (int y = 0; y < 128; y++)
-            {
-                float t = y / 127f;
-                Color c = t < 0.48f ? Color.Lerp(botCol, midCol, t / 0.48f) : Color.Lerp(midCol, topCol, (t - 0.48f) / 0.52f);
-                tex.SetPixel(0, y, c);
-                tex.SetPixel(1, y, c);
-            }
-            tex.Apply();
-            return tex;
-        }
-
-        private Texture2D MakeMoonGlowTex(int size)
-        {
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-            tex.wrapMode = TextureWrapMode.Clamp;
-            float half = (size - 1) * 0.5f;
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    float dx = (x - half) / half;
-                    float dy = (y - half) / half;
-                    float r = Mathf.Sqrt(dx * dx + dy * dy);
-                    float a = Mathf.Clamp01(1f - r);
-                    a = a * a * a * 0.62f; // ultra-soft cubic radial fade to 0.0
-                    tex.SetPixel(x, y, new Color(1f, 0.95f, 0.78f, a));
-                }
-            }
-            tex.Apply();
-            return tex;
-        }
 
         public void PositionSkyBackdrop()
         {
@@ -2206,102 +1488,21 @@ namespace Schloss
             return (cell.elev, cell.ramp, null, null);
         }
 
+        private SurfaceInfo? QuerySurface(int ix, int iz)
+        {
+            var s = SurfaceAt(ix, iz);
+            if (!s.HasValue) return null;
+            return new SurfaceInfo { elev = s.Value.elev, ramp = s.Value.ramp, elevId = s.Value.elevId, slideId = s.Value.slideId };
+        }
+
         private bool CanStep(int ax, int az, int bx, int bz)
-        {
-            var a = SurfaceAt(ax, az);
-            var b = SurfaceAt(bx, bz);
-            if (!a.HasValue || !b.HasValue) return false;
-            if (a.Value.elev == b.Value.elev) return true;
+            => DioramaPathfinder.CanStep(QuerySurface, ax, az, bx, bz);
 
-            int dx = bx - ax, dz = bz - az;
-            RampDir dir = dz == -1 ? RampDir.N : dz == 1 ? RampDir.S : dx == 1 ? RampDir.E : RampDir.W;
-            RampDir opp = dir == RampDir.N ? RampDir.S : dir == RampDir.S ? RampDir.N : dir == RampDir.E ? RampDir.W : RampDir.E;
+        private List<Vector2> FindPath(float sx, float sz, int tx, int tz)
+            => DioramaPathfinder.FindPath(QuerySurface, sx, sz, tx, tz);
 
-            if (b.Value.elev == a.Value.elev + 1 && a.Value.ramp == dir) return true;
-            if (a.Value.elev == b.Value.elev + 1 && b.Value.ramp == opp) return true;
-            return false;
-        }
-
-        private List<Vector2Int> FindPath(float sx, float sz, int tx, int tz)
-        {
-            var start = new Vector2Int(Mathf.RoundToInt(sx), Mathf.RoundToInt(sz));
-            var goal = new Vector2Int(tx, tz);
-            var empty = new List<Vector2Int>();
-            if (start == goal || !SurfaceAt(goal.x, goal.y).HasValue) return empty;
-
-            var q = new Queue<Vector2Int>();
-            var parent = new Dictionary<Vector2Int, Vector2Int?>();
-            q.Enqueue(start);
-            parent[start] = null;
-            Vector2Int[] dirs = { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
-
-            while (q.Count > 0)
-            {
-                var c = q.Dequeue();
-                if (c == goal)
-                {
-                    var res = new List<Vector2Int>();
-                    Vector2Int? cur = goal;
-                    while (cur.HasValue && cur.Value != start)
-                    {
-                        res.Add(cur.Value);
-                        cur = parent[cur.Value];
-                    }
-                    res.Reverse();
-                    return res;
-                }
-                foreach (var d in dirs)
-                {
-                    var n = c + d;
-                    if (parent.ContainsKey(n)) continue;
-                    if (CanStep(c.x, c.y, n.x, n.y))
-                    {
-                        parent[n] = c;
-                        q.Enqueue(n);
-                    }
-                }
-            }
-            return empty;
-        }
-
-        private List<Vector2Int> FindNearestReachablePath(float sx, float sz, int tx, int tz)
-        {
-            var start = new Vector2Int(Mathf.RoundToInt(sx), Mathf.RoundToInt(sz));
-            var q = new Queue<Vector2Int>();
-            var parent = new Dictionary<Vector2Int, Vector2Int?>();
-            q.Enqueue(start);
-            parent[start] = null;
-            Vector2Int[] dirs = { Vector2Int.right, Vector2Int.left, Vector2Int.up, Vector2Int.down };
-            Vector2Int best = start;
-            float bestD = Vector2.Distance(start, new Vector2(tx, tz));
-
-            while (q.Count > 0)
-            {
-                var c = q.Dequeue();
-                float d = Vector2.Distance(c, new Vector2(tx, tz));
-                if (d < bestD - 0.001f) { bestD = d; best = c; }
-                foreach (var dir in dirs)
-                {
-                    var n = c + dir;
-                    if (parent.ContainsKey(n)) continue;
-                    if (CanStep(c.x, c.y, n.x, n.y))
-                    {
-                        parent[n] = c;
-                        q.Enqueue(n);
-                    }
-                }
-            }
-            var res = new List<Vector2Int>();
-            if (best == start) return res;
-            Vector2Int? cur = best;
-            while (cur.HasValue && cur.Value != start)
-            {
-                res.Add(cur.Value);
-                cur = parent[cur.Value];
-            }
-            res.Reverse();
-            return res;
-        }
+        private List<Vector2> FindNearestReachablePath(float sx, float sz, int tx, int tz)
+            => DioramaPathfinder.FindNearestReachablePath(QuerySurface, sx, sz, tx, tz);
 
         private void HighlightMechanismNear(int tx, int tz, int elev)
         {
@@ -2550,7 +1751,9 @@ namespace Schloss
                                 _path.AddRange(nearPath);
                                 _pendingAction = null;
                                 var last = nearPath[nearPath.Count - 1];
-                                ShowTapRing(last.x, last.y, SurfaceAt(last.x, last.y)?.elev ?? info.elev);
+                                int lx = Mathf.RoundToInt(last.x);
+                                int lz = Mathf.RoundToInt(last.y);
+                                ShowTapRing(lx, lz, SurfaceAt(lx, lz)?.elev ?? info.elev);
                             }
                             HighlightMechanismNear(info.x, info.z, info.elev);
                             _audio.PlayChime("hop");
@@ -2785,15 +1988,11 @@ namespace Schloss
 
         private void PopBubble(Transform tr)
         {
-            int idx = _bubbles.FindIndex(b => b.tr == tr);
-            if (idx < 0) return;
-            var b = _bubbles[idx];
-            Vector3 pos = b.tr.position;
-            SafeDestroy(b.tr.gameObject);
-            _bubbles.RemoveAt(idx);
+            if (_particles == null) return;
+            if (!_particles.TryPopBubble(tr, _fxRoot, (tex, col, alpha) => CloneTransparentUnlit(tex, col, alpha), out _))
+                return;
             _bubbleStreak = (Time.time - _lastBubblePopTime < 1.8f) ? _bubbleStreak + 1 : 0;
             _lastBubblePopTime = Time.time;
-            SpawnBurst(pos, 10, Palette.ParticleWater);
             _audio.PlayBubblePop(_bubbleStreak);
             SpawnBubble();
         }
@@ -2997,13 +2196,7 @@ namespace Schloss
                 c.tr.position = new Vector3(Mathf.Cos(c.angle) * c.radius, c.y + Mathf.Sin(tNow * 0.7f + c.phase) * 0.2f, Mathf.Sin(c.angle) * c.radius);
             }
 
-            foreach (var b in _bubbles)
-            {
-                b.y += b.speedY * dt;
-                if (b.y > 6.8f) b.y = 0.6f;
-                b.tr.localPosition = new Vector3(b.x + Mathf.Sin(tNow * 1.4f + b.phase) * 0.22f, b.y, b.z + Mathf.Cos(tNow * 1.1f + b.phase) * 0.22f);
-                FaceCameraY(b.tr);
-            }
+            _particles?.Tick(dt, tNow, FaceCameraY);
 
             if (_tapRingTimer > 0f)
             {
@@ -3027,27 +2220,6 @@ namespace Schloss
                 if (_fairyTimer <= 0f) { _fairyActive = false; _fairyOrb.SetActive(false); }
             }
 
-            // Particles
-            for (int i = _particles.Count - 1; i >= 0; i--)
-            {
-                var p = _particles[i];
-                p.age += dt;
-                if (p.age >= p.life)
-                {
-                    SafeDestroy(p.rend.sharedMaterial);
-                    SafeDestroy(p.tr.gameObject);
-                    _particles.RemoveAt(i);
-                    continue;
-                }
-                p.vel.y -= p.gravity * dt;
-                p.tr.localPosition += p.vel * dt;
-                p.tr.Rotate(p.spin * dt, p.spin * dt, 0f);
-                float f = 1f - p.age / p.life;
-                p.tr.localScale = Vector3.one * (p.baseScale * f);
-                Color c = p.color; c.a = f;
-                p.rend.sharedMaterial.SetColor("_BaseColor", c);
-            }
-
             UpdateCharacters(dt);
             if (hudDirty) EmitHud();
         }
@@ -3064,7 +2236,7 @@ namespace Schloss
                 {
                     _px = next.x; _pz = next.y;
                     _path.RemoveAt(0);
-                    var surf = SurfaceAt(next.x, next.y);
+                    var surf = SurfaceAt(Mathf.RoundToInt(next.x), Mathf.RoundToInt(next.y));
                     if (surf.HasValue) _pElev = surf.Value.elev;
                     _pMoving = _path.Count > 0;
 
@@ -3078,12 +2250,15 @@ namespace Schloss
                 }
                 else
                 {
-                    _px += (dx / d) * spd * dt;
-                    _pz += (dz / d) * spd * dt;
-                    _pDirX = dx / d; _pDirZ = dz / d;
+                    float tx = dx / d, tz = dz / d;
+                    _px += tx * spd * dt;
+                    _pz += tz * spd * dt;
+                    _pDirX = Mathf.Lerp(_pDirX, tx, Mathf.Clamp01(dt * 14f));
+                    _pDirZ = Mathf.Lerp(_pDirZ, tz, Mathf.Clamp01(dt * 14f));
                     _pMoving = true;
                     _walkPhase += dt * 11f;
-                    var surf = SurfaceAt(next.x, next.y);
+                    var surf = SurfaceAt(Mathf.RoundToInt(_px), Mathf.RoundToInt(_pz))
+                               ?? SurfaceAt(Mathf.RoundToInt(next.x), Mathf.RoundToInt(next.y));
                     if (surf.HasValue) _pElev = Mathf.Lerp(_pElev, surf.Value.elev, Mathf.Clamp01(dt * 8f));
                 }
             }
@@ -3213,28 +2388,11 @@ namespace Schloss
 
         private static float EaseInOut(float t) => t < 0.5f ? 4f * t * t * t : 1f - Mathf.Pow(-2f * t + 2f, 3f) * 0.5f;
 
-        // --- Persistence (PlayerPrefs) ---
-
-        [Serializable]
-        private class SavePayload
-        {
-            public int currentDiorama;
-            public List<int> unlockedOutfits = new List<int>();
-            public int equippedOutfit;
-            public int selectedHero;
-            public List<string> openedChests = new List<string>();
-            public List<string> collectedRoses = new List<string>();
-            public List<string> pluckedPatches = new List<string>();
-            public List<int> completedDioramas = new List<int>();
-            public int timeOfDay;
-            public int lang;
-            public bool muted;
-            public bool freeRoam;
-        }
+        // --- Persistence (DioramaSaveState) ---
 
         private void SaveState()
         {
-            var s = new SavePayload
+            var s = new DioramaSaveState.SavePayload
             {
                 currentDiorama = (int)_currentId,
                 equippedOutfit = (int)_equippedOutfit,
@@ -3249,40 +2407,34 @@ namespace Schloss
             };
             foreach (var o in _unlockedOutfits) s.unlockedOutfits.Add((int)o);
             foreach (var d in _completedDioramas) s.completedDioramas.Add((int)d);
-            PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(s));
-            PlayerPrefs.Save();
+            DioramaSaveState.Save(s);
         }
 
         private void LoadState()
         {
-            string raw = PlayerPrefs.GetString(SaveKey, "");
-            if (string.IsNullOrEmpty(raw)) return;
-            try
+            var s = DioramaSaveState.Load();
+            if (s == null) return;
+            _currentId = (DioramaId)Mathf.Clamp(s.currentDiorama, 0, 2);
+            _unlockedOutfits.Clear();
+            if (s.unlockedOutfits != null && s.unlockedOutfits.Count > 0)
+                foreach (var o in s.unlockedOutfits) _unlockedOutfits.Add((OutfitId)o);
+            else
+                _unlockedOutfits.Add(OutfitId.starter);
+            _equippedOutfit = (OutfitId)s.equippedOutfit;
+            _selectedHero = (HeroId)Mathf.Clamp(s.selectedHero, 0, 1);
+            if (s.openedChests != null) foreach (var c in s.openedChests) _openedChests.Add(c);
+            if (s.collectedRoses != null) foreach (var r in s.collectedRoses) _collectedRoses.Add(r);
+            if (s.pluckedPatches != null) foreach (var p in s.pluckedPatches) _pluckedPatches.Add(p);
+            if (s.completedDioramas != null) foreach (var d in s.completedDioramas) _completedDioramas.Add((DioramaId)d);
+            _timeOfDay = (TimeOfDay)Mathf.Clamp(s.timeOfDay, 0, 2);
+            _freeRoam = s.freeRoam;
+            if (_audio != null)
             {
-                var s = JsonUtility.FromJson<SavePayload>(raw);
-                if (s == null) return;
-                _currentId = (DioramaId)Mathf.Clamp(s.currentDiorama, 0, 2);
-                _unlockedOutfits.Clear();
-                if (s.unlockedOutfits != null && s.unlockedOutfits.Count > 0)
-                    foreach (var o in s.unlockedOutfits) _unlockedOutfits.Add((OutfitId)o);
-                else
-                    _unlockedOutfits.Add(OutfitId.starter);
-                _equippedOutfit = (OutfitId)s.equippedOutfit;
-                _selectedHero = (HeroId)Mathf.Clamp(s.selectedHero, 0, 1);
-                if (s.openedChests != null) foreach (var c in s.openedChests) _openedChests.Add(c);
-                if (s.collectedRoses != null) foreach (var r in s.collectedRoses) _collectedRoses.Add(r);
-                if (s.pluckedPatches != null) foreach (var p in s.pluckedPatches) _pluckedPatches.Add(p);
-                if (s.completedDioramas != null) foreach (var d in s.completedDioramas) _completedDioramas.Add((DioramaId)d);
-                _timeOfDay = (TimeOfDay)Mathf.Clamp(s.timeOfDay, 0, 2);
-                _freeRoam = s.freeRoam;
-                if (_audio != null)
-                {
-                    _audio.SetLanguage((VoiceLang)Mathf.Clamp(s.lang, 0, 2));
-                    _audio.SetMuted(s.muted);
-                }
+                _audio.SetLanguage((VoiceLang)Mathf.Clamp(s.lang, 0, 2));
+                _audio.SetMuted(s.muted);
             }
-            catch { }
         }
+
         private void OnDestroy()
         {
             SafeDestroy(_skyMorningTex);
@@ -3292,69 +2444,7 @@ namespace Schloss
             ClearMaterialBucket(_worldMaterials);
             ClearMaterialBucket(_heroMaterials);
             ClearMaterialBucket(_sharedMaterials);
-            for (int i = _particles.Count - 1; i >= 0; i--)
-                SafeDestroy(_particles[i].rend != null ? _particles[i].rend.sharedMaterial : null);
-            _particles.Clear();
-        }
-
-        private static GameObject CreateShapeGO(string name, Mesh mesh, bool withCollider = false)
-        {
-            var go = new GameObject(name);
-            var mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = mesh;
-            go.AddComponent<MeshRenderer>();
-            if (withCollider)
-            {
-                var sc = go.AddComponent<SphereCollider>();
-                sc.radius = 0.7f;
-            }
-            return go;
-        }
-    }
-
-    internal static class MeshHelper
-    {
-        private static Mesh _octa;
-        private static readonly Dictionary<int, Mesh> _cones = new Dictionary<int, Mesh>();
-
-        public static Mesh Octahedron()
-        {
-            if (_octa != null) return _octa;
-            Vector3 top = new Vector3(0, 0.5f, 0), bot = new Vector3(0, -0.5f, 0);
-            Vector3 px = new Vector3(0.5f, 0, 0), nx = new Vector3(-0.5f, 0, 0);
-            Vector3 pz = new Vector3(0, 0, 0.5f), nz = new Vector3(0, 0, -0.5f);
-            Vector3[] verts = { top, pz, px, top, px, nz, top, nz, nx, top, nx, pz, bot, px, pz, bot, nz, px, bot, nx, nz, bot, pz, nx };
-            int[] tris = new int[verts.Length];
-            for (int i = 0; i < tris.Length; i++) tris[i] = i;
-            _octa = new Mesh { name = "Octahedron", vertices = verts, triangles = tris };
-            _octa.RecalculateNormals();
-            return _octa;
-        }
-
-        public static Mesh Cone(int segs = 14)
-        {
-            if (_cones.TryGetValue(segs, out var existing)) return existing;
-            var verts = new List<Vector3>();
-            var tris = new List<int>();
-            Vector3 apex = new Vector3(0f, 0.5f, 0f);
-            Vector3 baseCenter = new Vector3(0f, -0.5f, 0f);
-            for (int i = 0; i < segs; i++)
-            {
-                float a0 = (i / (float)segs) * Mathf.PI * 2f;
-                float a1 = ((i + 1) / (float)segs) * Mathf.PI * 2f;
-                Vector3 p0 = new Vector3(Mathf.Cos(a0) * 0.5f, -0.5f, Mathf.Sin(a0) * 0.5f);
-                Vector3 p1 = new Vector3(Mathf.Cos(a1) * 0.5f, -0.5f, Mathf.Sin(a1) * 0.5f);
-                int idx = verts.Count;
-                verts.Add(apex); verts.Add(p1); verts.Add(p0);
-                tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
-                int bi = verts.Count;
-                verts.Add(baseCenter); verts.Add(p0); verts.Add(p1);
-                tris.Add(bi); tris.Add(bi + 1); tris.Add(bi + 2);
-            }
-            var m = new Mesh { name = "Cone_" + segs, vertices = verts.ToArray(), triangles = tris.ToArray() };
-            m.RecalculateNormals();
-            _cones[segs] = m;
-            return m;
+            _particles?.Dispose();
         }
     }
 }

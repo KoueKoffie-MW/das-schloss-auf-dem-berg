@@ -224,34 +224,49 @@ namespace Schloss.Editor
             if (!Directory.Exists("Assets/Scenes")) Directory.CreateDirectory("Assets/Scenes");
             if (!Directory.Exists("Assets/Materials")) Directory.CreateDirectory("Assets/Materials");
 
-            // Build Global Volume Profile (scene-lighting.md baseline!)
-            // Sub-assets must be added with AssetDatabase.AddObjectToAsset so they persist cleanly.
+            // Build or update Global Volume Profile in-place (avoids churned fileIDs across batchmode runs!)
             string profilePath = "Assets/Settings/FairytaleVolumeProfile.asset";
-            if (AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath) != null)
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(profilePath);
+            if (profile == null)
             {
-                AssetDatabase.DeleteAsset(profilePath);
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                AssetDatabase.CreateAsset(profile, profilePath);
             }
-            var profile = ScriptableObject.CreateInstance<VolumeProfile>();
-            AssetDatabase.CreateAsset(profile, profilePath);
 
-            var tone = profile.Add<Tonemapping>(true);
+            if (!profile.TryGet<Tonemapping>(out var tone))
+            {
+                tone = profile.Add<Tonemapping>(true);
+                AssetDatabase.AddObjectToAsset(tone, profile);
+            }
             tone.mode.overrideState = true;
             tone.mode.value = TonemappingMode.ACES;
-            AssetDatabase.AddObjectToAsset(tone, profile);
+            EditorUtility.SetDirty(tone);
 
-            var bloom = profile.Add<Bloom>(true);
+            if (!profile.TryGet<Bloom>(out var bloom))
+            {
+                bloom = profile.Add<Bloom>(true);
+                AssetDatabase.AddObjectToAsset(bloom, profile);
+            }
             bloom.intensity.overrideState = true; bloom.intensity.value = 0.16f;
             bloom.threshold.overrideState = true; bloom.threshold.value = 1.25f;
-            AssetDatabase.AddObjectToAsset(bloom, profile);
+            EditorUtility.SetDirty(bloom);
 
-            var vig = profile.Add<Vignette>(true);
+            if (!profile.TryGet<Vignette>(out var vig))
+            {
+                vig = profile.Add<Vignette>(true);
+                AssetDatabase.AddObjectToAsset(vig, profile);
+            }
             vig.intensity.overrideState = true; vig.intensity.value = 0.14f;
-            AssetDatabase.AddObjectToAsset(vig, profile);
+            EditorUtility.SetDirty(vig);
 
-            var ca = profile.Add<ColorAdjustments>(true);
+            if (!profile.TryGet<ColorAdjustments>(out var ca))
+            {
+                ca = profile.Add<ColorAdjustments>(true);
+                AssetDatabase.AddObjectToAsset(ca, profile);
+            }
             ca.saturation.overrideState = true; ca.saturation.value = 12f;
             ca.contrast.overrideState = true; ca.contrast.value = 10f;
-            AssetDatabase.AddObjectToAsset(ca, profile);
+            EditorUtility.SetDirty(ca);
 
             EditorUtility.SetDirty(profile);
 
@@ -514,11 +529,27 @@ namespace Schloss.Editor
                 if (snap1.toys == null || snap1.toys.Count != 3)
                     throw new Exception($"VerifySceneRender FAIL: Island I expected 3 toys, got {snap1.toys?.Count ?? -1}");
 
+                // #12 checks: smooth corner-cutting, forgiving Island I west slide block & compact tree colliders
+                var smoothTestPath = ctrl.VerifyPath(2f, 7f, 4, 6);
+                if (smoothTestPath.Count == 0 || smoothTestPath.Count > 2)
+                    throw new Exception($"VerifySceneRender FAIL: #12 expected smoothed path (1-2 waypoints) from (2,7) to (4,6), got {smoothTestPath.Count}");
+
                 ctrl.ActivateToy(ToyKind.SlideBlock, "rf_block_west");
+                ctrl.PreviewSnapSlideBlock("rf_block_west");
                 var toggledWest = ctrl.GetSnapshot().toys.Find(t => t.id == "rf_block_west");
                 if (toggledWest == null || !toggledWest.isActive)
                     throw new Exception("VerifySceneRender FAIL: ActivateToy failed to extend rf_block_west");
+                var westBridgePath = ctrl.VerifyPath(2f, 7f, 0, 4);
+                if (westBridgePath.Count == 0)
+                    throw new Exception("VerifySceneRender FAIL: #12 Island I west slide block at B=(1,6) did not bridge (2,7)->(0,4)");
                 ctrl.ActivateToy(ToyKind.SlideBlock, "rf_block_west");
+                ctrl.PreviewSnapSlideBlock("rf_block_west");
+
+                var treeGo = GameObject.Find("Prop_rf_t2");
+                var treeCol = treeGo != null ? treeGo.GetComponent<CapsuleCollider>() : null;
+                if (treeCol == null || treeCol.height > 0.70f)
+                    throw new Exception($"VerifySceneRender FAIL: #12 Prop_rf_t2 collider too tall ({treeCol?.height ?? -1f})");
+                float treeColH = treeCol.height;
 
                 if (camRig != null) camRig.SnapImmediate();
                 else FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 13.4f, 1.55f);
@@ -659,7 +690,25 @@ namespace Schloss.Editor
                     }
                 }
 
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), dollhouseModels={requiredModels.Length}, sprites={requiredSprites.Length}, voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
+                // #13 checks: ResetProgress updates visual outfit & DioramaAudio caches SFX clips
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
+                ctrl.ResetProgress();
+                if (!ctrl.IsOutfitGroupActive(OutfitId.starter) || ctrl.IsOutfitGroupActive(OutfitId.crown_gown))
+                    throw new Exception("VerifySceneRender FAIL: #13 ResetProgress did not visually restore starter outfit");
+
+                var audioComp = ctrl.Audio;
+                if (audioComp == null)
+                    throw new Exception("VerifySceneRender FAIL: #13 DioramaAudio missing");
+                audioComp.EnsureSources();
+                audioComp.SetMuted(false);
+                audioComp.PlayChime("rose");
+                int cacheAfterFirst = audioComp.CachedSfxCount;
+                audioComp.PlayChime("rose");
+                int cacheAfterSecond = audioComp.CachedSfxCount;
+                if (cacheAfterFirst < 1 || cacheAfterSecond != cacheAfterFirst)
+                    throw new Exception($"VerifySceneRender FAIL: #13 SFX clip caching failed ({cacheAfterFirst} -> {cacheAfterSecond})");
+
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), smoothPath={smoothTestPath.Count}, westBridge={westBridgePath.Count}, treeColH={treeColH:F2}, sfxCache={cacheAfterSecond}, dollhouseModels={requiredModels.Length}, sprites={requiredSprites.Length}, voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
             }
             finally
             {

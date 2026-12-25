@@ -164,7 +164,7 @@ namespace Schloss
             d.props.Add(new PropData { id = "rf_fountain", kind = "decor_fountain", x = 4f, z = 4f, elev = 2, scale = 1.25f, blocksWalk = true });
             d.props.Add(new PropData { id = "rf_arch", kind = "decor_rose_arch", x = 4f, z = 8f, elev = 1, scale = 1.18f });
             d.props.Add(new PropData { id = "rf_t1", kind = "tree_blossom", x = 6f, z = 6f, elev = 1, scale = 1.25f, blocksWalk = true });
-            d.props.Add(new PropData { id = "rf_t2", kind = "tree_oak_lush", x = 2f, z = 6f, elev = 1, scale = 1.1f, blocksWalk = true });
+            d.props.Add(new PropData { id = "rf_t2", kind = "tree_oak_lush", x = 2f, z = 8f, elev = 1, scale = 1.1f, blocksWalk = true });
             d.props.Add(new PropData { id = "rf_t3", kind = "tree_blossom", x = 3f, z = 3f, elev = 2, scale = 1.1f, blocksWalk = true });
             d.props.Add(new PropData { id = "rf_m1", kind = "prop_mushroom_cluster", x = 5f, z = 8f, elev = 1, scale = 0.78f });
             d.props.Add(new PropData { id = "rf_m2", kind = "prop_mushroom_cluster", x = 2f, z = 3f, elev = 2, scale = 0.75f });
