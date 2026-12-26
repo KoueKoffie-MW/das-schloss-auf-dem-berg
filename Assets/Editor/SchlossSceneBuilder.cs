@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using UnityEditor;
+using UnityEditor.Android;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
@@ -36,6 +37,11 @@ namespace Schloss.Editor
                     if (imp.mipmapEnabled) { imp.mipmapEnabled = false; changed = true; }
                     if (imp.wrapMode != TextureWrapMode.Clamp) { imp.wrapMode = TextureWrapMode.Clamp; changed = true; }
                     if (imp.maxTextureSize != 1024) { imp.maxTextureSize = 1024; changed = true; }
+                    if (assetPath.EndsWith("tv_banner.png", StringComparison.OrdinalIgnoreCase) && imp.npotScale != TextureImporterNPOTScale.None)
+                    {
+                        imp.npotScale = TextureImporterNPOTScale.None;
+                        changed = true;
+                    }
                     if (changed) imp.SaveAndReimport();
                 }
             }
@@ -203,6 +209,32 @@ namespace Schloss.Editor
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
             PlayerSettings.colorSpace = ColorSpace.Linear;
 
+            // NVIDIA Shield TV / Android TV compatibility & 320x180 banner
+            PlayerSettings.Android.androidTVCompatibility = true;
+            PlayerSettings.Android.androidBannerEnabled = true;
+            PlayerSettings.Android.gamepadSupportLevel = AndroidGamepadSupportLevel.SupportsGamepad;
+            PlayerSettings.Android.predictiveBackSupport = false;
+            var tvBanner = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Resources/Sprites/tv_banner.png");
+            if (tvBanner != null)
+            {
+                var banners = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.AdaptiveBanner);
+                for (int i = 0; i < banners.Length; i++)
+                    banners[i].SetTexture(tvBanner);
+                PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.AdaptiveBanner, banners);
+
+                var psAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset");
+                if (psAssets != null && psAssets.Length > 0)
+                {
+                    var so = new SerializedObject(psAssets[0]);
+                    var bannerProp = so.FindProperty("m_AndroidBanners.banner");
+                    if (bannerProp != null)
+                    {
+                        bannerProp.objectReferenceValue = tvBanner;
+                        so.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                }
+            }
+
             // Quality tier: match mobile target cleanly
             string[] tiers = QualitySettings.names;
             if (tiers.Length > 0)
@@ -352,14 +384,17 @@ namespace Schloss.Editor
             var dollhouse = rootGo.AddComponent<CastleDollhouse3D>();
             var ctrl = rootGo.AddComponent<DioramaGameController>();
             var hud = rootGo.AddComponent<DioramaHudController>();
+            var inputCtrl = rootGo.AddComponent<DioramaInputController>();
             ctrl.InjectReferences(audio, camRig, sun, cam);
             ctrl.InjectDollhouse(dollhouse);
             ctrl.InjectTemplateMaterials(baseLitOpaque, baseLitEmissive, baseUnlitTransparent, baseUnlitCutout);
             dollhouse.InjectReferences(ctrl, audio, camRig, cam);
             hud.InjectReferences(ctrl, cam);
+            inputCtrl.InjectReferences(ctrl, hud, dollhouse, camRig);
             EditorUtility.SetDirty(dollhouse);
             EditorUtility.SetDirty(ctrl);
             EditorUtility.SetDirty(hud);
+            EditorUtility.SetDirty(inputCtrl);
             EditorUtility.SetDirty(vol);
             EditorSceneManager.MarkSceneDirty(scene);
 
@@ -392,6 +427,79 @@ namespace Schloss.Editor
                 cam.targetTexture = prevTarget;
                 RenderTexture.active = prevActive;
                 UnityEngine.Object.DestroyImmediate(rt);
+            }
+        }
+
+        private static void RenderWithHud(Camera cam, DioramaHudController hud, int w, int h, string outPath)
+        {
+            var rt3d = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32);
+            var rtUi = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32);
+            var uiCamGo = new GameObject("TempUiCaptureCam");
+            var uiCam = uiCamGo.AddComponent<Camera>();
+            uiCam.clearFlags = CameraClearFlags.SolidColor;
+            uiCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+            uiCam.cullingMask = 1 << 5;
+            uiCam.orthographic = true;
+            uiCam.orthographicSize = 5f;
+            uiCam.nearClipPlane = 0.1f;
+            uiCam.farClipPlane = 20f;
+            uiCamGo.transform.position = new Vector3(0f, 0f, -5f);
+            uiCamGo.transform.rotation = Quaternion.identity;
+            var uiUac = uiCamGo.AddComponent<UniversalAdditionalCameraData>();
+            uiUac.renderPostProcessing = false;
+
+            var prevTarget = cam.targetTexture;
+            var prevActive = RenderTexture.active;
+            int prevMask = cam.cullingMask;
+
+            try
+            {
+                hud.SetCaptureUiLayer(true);
+                hud.SetCaptureCamera(uiCam);
+                Canvas.ForceUpdateCanvases();
+
+                cam.cullingMask = prevMask & ~(1 << 5);
+                cam.targetTexture = rt3d;
+                cam.Render();
+
+                uiCam.targetTexture = rtUi;
+                uiCam.Render();
+
+                RenderTexture.active = rt3d;
+                var bgTex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                bgTex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+
+                RenderTexture.active = rtUi;
+                var uiTex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                uiTex.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+
+                var bgPx = bgTex.GetPixels32();
+                var uiPx = uiTex.GetPixels32();
+                for (int i = 0; i < bgPx.Length; i++)
+                {
+                    float dstA = uiPx[i].a / 255f;
+                    if (dstA <= 0.002f) continue;
+                    float a = Mathf.Clamp01(Mathf.Sqrt(dstA));
+                    float inv = 1f - a;
+                    bgPx[i].r = (byte)Mathf.Clamp(Mathf.RoundToInt(bgPx[i].r * inv + uiPx[i].r), 0, 255);
+                    bgPx[i].g = (byte)Mathf.Clamp(Mathf.RoundToInt(bgPx[i].g * inv + uiPx[i].g), 0, 255);
+                    bgPx[i].b = (byte)Mathf.Clamp(Mathf.RoundToInt(bgPx[i].b * inv + uiPx[i].b), 0, 255);
+                }
+                bgTex.SetPixels32(bgPx);
+                bgTex.Apply();
+                File.WriteAllBytes(outPath, bgTex.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(bgTex);
+                UnityEngine.Object.DestroyImmediate(uiTex);
+            }
+            finally
+            {
+                cam.cullingMask = prevMask;
+                cam.targetTexture = prevTarget;
+                RenderTexture.active = prevActive;
+                hud.SetCaptureUiLayer(false);
+                UnityEngine.Object.DestroyImmediate(uiCamGo);
+                UnityEngine.Object.DestroyImmediate(rt3d);
+                UnityEngine.Object.DestroyImmediate(rtUi);
             }
         }
 
@@ -620,36 +728,41 @@ namespace Schloss.Editor
 
                 // 5. Zero-reading HUD + ToyDock captures + Celebration card + Splash picker
                 hud.PreviewShowHudForCapture(cam);
-                RenderToPng(cam, w, h, "Builds/verify_hud_island3_toydock.png");
+                RenderWithHud(cam, hud, w, h, "Builds/verify_hud_island3_toydock.png");
+
+                // 5a. #16 TV Overscan + Adaptive Zero-Reading Gamepad Badges + Focus Ring capture
+                hud.PreviewSetBadgesForCapture(true, true, false, true);
+                RenderWithHud(cam, hud, w, h, "Builds/verify_hud_tv_gamepad.png");
+                hud.PreviewSetBadgesForCapture(false, false, false, false);
 
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
                 ctrl.PreviewFaceCharactersFront();
                 if (camRig != null) camRig.SnapImmediate();
                 else FrameOrbit(cam, Mathf.PI * 0.25f, 0.90f, 13.4f, 1.55f);
                 hud.PreviewShowHudForCapture(cam);
-                RenderToPng(cam, w, h, "Builds/verify_hud_island1_toydock.png");
+                RenderWithHud(cam, hud, w, h, "Builds/verify_hud_island1_toydock.png");
 
                 hud.PreviewShowCelebrationForCapture(cam, DioramaId.RoseFountain);
-                RenderToPng(cam, w, h, "Builds/verify_hud_celebration.png");
+                RenderWithHud(cam, hud, w, h, "Builds/verify_hud_celebration.png");
 
                 hud.PreviewShowSplashForCapture(cam);
-                RenderToPng(cam, w, h, "Builds/verify_hud_splash_picker.png");
+                RenderWithHud(cam, hud, w, h, "Builds/verify_hud_splash_picker.png");
 
                 // 5b. Live 3D Cutaway Castle Dollhouse captures (Salon, Tea Party, Bedroom)
                 ctrl.SetDollhouseOpen(true, DollhouseRoom.Salon);
                 if (camRig != null) camRig.SnapImmediate();
                 hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Salon);
-                RenderToPng(cam, w, h, "Builds/verify_dollhouse_salon.png");
+                RenderWithHud(cam, hud, w, h, "Builds/verify_dollhouse_salon.png");
 
                 ctrl.SwitchDollhouseRoom(DollhouseRoom.Tea);
                 if (camRig != null) camRig.SnapImmediate();
                 hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Tea);
-                RenderToPng(cam, w, h, "Builds/verify_dollhouse_tea.png");
+                RenderWithHud(cam, hud, w, h, "Builds/verify_dollhouse_tea.png");
 
                 ctrl.SwitchDollhouseRoom(DollhouseRoom.Bedroom);
                 if (camRig != null) camRig.SnapImmediate();
                 hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Bedroom);
-                RenderToPng(cam, w, h, "Builds/verify_dollhouse_bedroom.png");
+                RenderWithHud(cam, hud, w, h, "Builds/verify_dollhouse_bedroom.png");
 
                 ctrl.SetDollhouseOpen(false);
 
@@ -719,7 +832,25 @@ namespace Schloss.Editor
                 if (cacheAfterFirst < 1 || cacheAfterSecond != cacheAfterFirst)
                     throw new Exception($"VerifySceneRender FAIL: #13 SFX clip caching failed ({cacheAfterFirst} -> {cacheAfterSecond})");
 
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), smoothPath={smoothTestPath.Count}, westBridge={westBridgePath.Count}, treeColH={treeColH:F2}, sfxCache={cacheAfterSecond}, dollhouseModels={requiredModels.Length}, sprites={requiredSprites.Length}, voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
+                // #16 checks: Android TV compatibility, 320x180 TV banner, DioramaInputController & direct controller actions
+                if (!PlayerSettings.Android.androidTVCompatibility)
+                    throw new Exception("VerifySceneRender FAIL: #16 androidTVCompatibility is false");
+                var tvBannerTex = Resources.Load<Texture2D>("Sprites/tv_banner");
+                if (tvBannerTex == null || tvBannerTex.width != 320 || tvBannerTex.height != 180)
+                    throw new Exception($"VerifySceneRender FAIL: #16 expected 320x180 Sprites/tv_banner, got {tvBannerTex?.width}x{tvBannerTex?.height}");
+                var inputCtrlComp = UnityEngine.Object.FindAnyObjectByType<DioramaInputController>();
+                if (inputCtrlComp == null)
+                    throw new Exception("VerifySceneRender FAIL: #16 DioramaInputController missing from Main.unity");
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                Vector3 beforeMove = ctrl.GetAnsunetWorldPosition();
+                ctrl.MoveHeroDirect(new Vector2(1f, 0f), 0.15f);
+                ctrl.TryInteractContext();
+                ctrl.CycleAndActivateToy();
+                Vector3 afterMove = ctrl.GetAnsunetWorldPosition();
+                if (Vector3.Distance(beforeMove, afterMove) < 0.05f)
+                    throw new Exception("VerifySceneRender FAIL: #16 MoveHeroDirect did not move hero");
+
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), smoothPath={smoothTestPath.Count}, westBridge={westBridgePath.Count}, treeColH={treeColH:F2}, sfxCache={cacheAfterSecond}, androidTV=true, tvBanner=320x180, dollhouseModels={requiredModels.Length}, sprites={requiredSprites.Length}, voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
             }
             finally
             {
@@ -1053,6 +1184,34 @@ namespace Schloss.Editor
             }
             Debug.LogError(errors);
             throw new Exception(errors);
+        }
+
+        public static void BuildWindowsStandalone()
+        {
+            const string scenePath = "Assets/Scenes/Main.unity";
+            if (!File.Exists(scenePath))
+                SetupProjectAndBuildScene();
+
+            const string outDir = "Builds/Windows";
+            if (!Directory.Exists(outDir))
+                Directory.CreateDirectory(outDir);
+
+            string exePath = Path.Combine(outDir, "DasSchlossAufDemBerg.exe");
+            var opts = new BuildPlayerOptions
+            {
+                scenes = new[] { scenePath },
+                locationPathName = exePath,
+                target = BuildTarget.StandaloneWindows64,
+                options = BuildOptions.None,
+            };
+
+            BuildReport report = BuildPipeline.BuildPlayer(opts);
+            if (report.summary.result == BuildResult.Succeeded)
+            {
+                Debug.Log($"[SchlossSceneBuilder] Windows Standalone succeeded: {Path.GetFullPath(exePath)}");
+                return;
+            }
+            throw new Exception($"Windows Standalone build failed with result={report.summary.result}, errors={report.summary.totalErrors}");
         }
     }
 }

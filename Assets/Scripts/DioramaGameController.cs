@@ -149,8 +149,10 @@ namespace Schloss
         private Vector3 _pTorsoBasePos;
         private Quaternion _pArmLBase, _pArmRBase, _pLegLBase, _pLegRBase;
         private readonly Dictionary<OutfitId, GameObject> _outfitGroups = new Dictionary<OutfitId, GameObject>();
-        private float _px, _pz, _pElev = 1f, _pDirX, _pDirZ = 1f, _walkPhase, _twirlTimer;
+        private float _px, _pz, _pElev = 1f, _pDirX, _pDirZ = 1f, _walkPhase, _twirlTimer, _directMoveTimer;
         private bool _pMoving;
+        private Vector2Int _lastStandingCell = new Vector2Int(-1, -1);
+        private int _activeToyCycleIdx = -1;
         private readonly List<Vector2> _path = new List<Vector2>();
         private string _ridingElevId;
         private string _ridingSlideId;
@@ -881,6 +883,18 @@ namespace Schloss
             EmitHud();
         }
 
+        public void SwitchToNextDiorama()
+        {
+            var order = DioramaLevels.Order;
+            int idx = Array.IndexOf(order, _currentId);
+            SwitchDiorama(order[(idx + 1) % order.Length]);
+        }
+
+        public void SwitchToNextHero()
+        {
+            SelectHero(_selectedHero == HeroId.Ansunet ? HeroId.Mathilda : HeroId.Ansunet, true);
+        }
+
         public void RotateCamera(int deltaSteps)
         {
             _camRig.RotateBySteps(deltaSteps);
@@ -1030,6 +1044,183 @@ namespace Schloss
             OnOpenDollhouse?.Invoke();
         }
 
+        public void MoveHeroDirect(Vector2 worldDir, float dt)
+        {
+            if (_data == null || DollhouseOpen || _ridingElevId != null || _ridingSlideId != null) return;
+            if (worldDir.sqrMagnitude < 0.001f) return;
+
+            _path.Clear();
+            _pendingAction = null;
+
+            Vector2 dir = worldDir.normalized;
+            const float spd = 3.55f;
+            float nextPx = Mathf.Clamp(_px + dir.x * spd * dt, 0f, _data.size - 1);
+            float nextPz = Mathf.Clamp(_pz + dir.y * spd * dt, 0f, _data.size - 1);
+
+            int curX = Mathf.RoundToInt(_px);
+            int curZ = Mathf.RoundToInt(_pz);
+
+            bool CanOccupy(float gx, float gz)
+            {
+                int tx = Mathf.RoundToInt(gx);
+                int tz = Mathf.RoundToInt(gz);
+                if (tx == curX && tz == curZ) return SurfaceAt(tx, tz).HasValue;
+                if (Mathf.Abs(tx - curX) + Mathf.Abs(tz - curZ) == 1)
+                    return CanStep(curX, curZ, tx, tz);
+                return (CanStep(curX, curZ, tx, curZ) && CanStep(tx, curZ, tx, tz))
+                    || (CanStep(curX, curZ, curX, tz) && CanStep(curX, tz, tx, tz));
+            }
+
+            bool moved = false;
+            if (CanOccupy(nextPx, nextPz))
+            {
+                _px = nextPx;
+                _pz = nextPz;
+                moved = true;
+            }
+            else if (Mathf.Abs(dir.x) > 0.12f && CanOccupy(nextPx, _pz))
+            {
+                _px = nextPx;
+                moved = true;
+            }
+            else if (Mathf.Abs(dir.y) > 0.12f && CanOccupy(_px, nextPz))
+            {
+                _pz = nextPz;
+                moved = true;
+            }
+
+            _pDirX = Mathf.Lerp(_pDirX, dir.x, Mathf.Clamp01(dt * 14f));
+            _pDirZ = Mathf.Lerp(_pDirZ, dir.y, Mathf.Clamp01(dt * 14f));
+            _directMoveTimer = 0.12f;
+
+            if (moved)
+            {
+                _walkPhase += dt * 11f;
+                var surf = SurfaceAt(Mathf.RoundToInt(_px), Mathf.RoundToInt(_pz));
+                if (surf.HasValue) _pElev = Mathf.Lerp(_pElev, surf.Value.elev, Mathf.Clamp01(dt * 10f));
+
+                var cell = new Vector2Int(Mathf.RoundToInt(_px), Mathf.RoundToInt(_pz));
+                if (cell != _lastStandingCell)
+                {
+                    _lastStandingCell = cell;
+                    EmitHud();
+                }
+
+                foreach (var r in _data.roses)
+                    if (!r.collected && Mathf.Abs(_px - r.x) < 0.78f && Mathf.Abs(_pz - r.z) < 0.78f && Mathf.Abs(_pElev - r.elev) < 0.6f)
+                        CollectRose(r.id);
+                foreach (var c in _data.chests)
+                    if (!c.opened && Mathf.Abs(_px - c.x) < 0.85f && Mathf.Abs(_pz - c.z) < 0.85f && Mathf.Abs(_pElev - c.elev) < 0.6f)
+                        OpenChest(c.id);
+                foreach (var pl in _data.pluckPatches)
+                    if (!pl.plucked && Mathf.Abs(_px - pl.x) < 0.82f && Mathf.Abs(_pz - pl.z) < 0.82f && Mathf.Abs(_pElev - pl.elev) < 0.6f)
+                        PluckPatch(pl.id);
+            }
+            if (!Application.isPlaying) UpdateCharacters(0f);
+        }
+
+        public void TryInteractContext()
+        {
+            if (_data == null) return;
+            if (DollhouseOpen)
+            {
+                _dollhouse?.InteractNearest();
+                return;
+            }
+
+            // 1. Castle Gate proximity on Castle Tower
+            if (_data.castle != null && Mathf.Abs(_pElev - _data.castle.elev) < 0.55f)
+            {
+                if (Vector2.Distance(new Vector2(_px, _pz), new Vector2(_data.castle.gateX, _data.castle.gateZ)) < 1.75f)
+                {
+                    RequestEnterCastle();
+                    return;
+                }
+            }
+
+            // 2. Nearby unopened Chest
+            foreach (var c in _data.chests)
+            {
+                if (!c.opened && Mathf.Abs(_pElev - c.elev) < 0.65f && Vector2.Distance(new Vector2(_px, _pz), new Vector2(c.x, c.z)) < 1.55f)
+                {
+                    OpenChest(c.id);
+                    return;
+                }
+            }
+
+            // 3. Nearby unplucked Patch
+            foreach (var pl in _data.pluckPatches)
+            {
+                if (!pl.plucked && Mathf.Abs(_pElev - pl.elev) < 0.65f && Vector2.Distance(new Vector2(_px, _pz), new Vector2(pl.x, pl.z)) < 1.45f)
+                {
+                    PluckPatch(pl.id);
+                    return;
+                }
+            }
+
+            // 4. Nearby Creature (Unicorn, Fairy, Woodland friend)
+            foreach (var cr in _creatures.Values)
+            {
+                if (Mathf.Abs(_pElev - cr.def.elev) < 0.9f && Vector2.Distance(new Vector2(_px, _pz), new Vector2(cr.def.x, cr.def.z)) < 1.75f)
+                {
+                    cr.reactTimer = 1.25f;
+                    SpawnBurst(cr.visualTr.position + Vector3.up * 0.5f, 12, Palette.ParticleHearts);
+                    _audio?.PlayChime(cr.def.isUnicorn ? "bridge" : "hop");
+                    _audio?.PlayVoice(cr.def.voiceKey, true);
+                    if (cr.def.isFairy) SummonFairyHint();
+                    return;
+                }
+            }
+
+            // 5. Nearby Mechanism Wheel or Standing-On Elevator/SlideBlock
+            foreach (var el in _data.elevators)
+            {
+                bool nearWheel = Mathf.Abs(_pElev - el.wheelElev) < 0.65f && Vector2.Distance(new Vector2(_px, _pz), new Vector2(el.wheelX, el.wheelZ)) < 1.55f;
+                bool onElev = Mathf.RoundToInt(_px) == el.x && Mathf.RoundToInt(_pz) == el.z;
+                if (nearWheel || onElev)
+                {
+                    ActivateToy(ToyKind.Elevator, el.id);
+                    return;
+                }
+            }
+            foreach (var br in _data.bridges)
+            {
+                if (Mathf.Abs(_pElev - br.wheelElev) < 0.65f && Vector2.Distance(new Vector2(_px, _pz), new Vector2(br.wheelX, br.wheelZ)) < 1.55f)
+                {
+                    ActivateToy(ToyKind.Bridge, br.id);
+                    return;
+                }
+            }
+            foreach (var sb in _data.slideBlocks)
+            {
+                int sx = sb.extended ? sb.bx : sb.ax;
+                int sz = sb.extended ? sb.bz : sb.az;
+                if (Mathf.RoundToInt(_px) == sx && Mathf.RoundToInt(_pz) == sz && Mathf.Abs(_pElev - sb.elev) < 0.35f)
+                {
+                    ActivateToy(ToyKind.SlideBlock, sb.id);
+                    return;
+                }
+            }
+
+            // 6. Cheerful Twirl!
+            TriggerTwirl();
+        }
+
+        public void CycleAndActivateToy()
+        {
+            var toys = GetSnapshot().toys;
+            if (toys == null || toys.Count == 0) return;
+            int idx = toys.FindIndex(t => t.playerStandingOn);
+            if (idx < 0) idx = toys.FindIndex(t => t.highlighted);
+            if (idx < 0)
+            {
+                _activeToyCycleIdx = (_activeToyCycleIdx + 1) % toys.Count;
+                idx = _activeToyCycleIdx;
+            }
+            var chosen = toys[idx];
+            ActivateToy(chosen.kind, chosen.id);
+        }
+
         public void ResetProgress()
         {
             _unlockedOutfits.Clear();
@@ -1159,6 +1350,7 @@ namespace Schloss
                     isActive = sb.extended,
                     playerStandingOn = (_ridingSlideId == sb.id) || (rpx == sx && rpz == sz && Mathf.Abs(_pElev - sb.elev) < 0.25f),
                     highlighted = _slides.TryGetValue(sb.id, out var srt) && srt.hintTimer > 0f,
+                    isVertical = Mathf.Abs(sb.bz - sb.az) > Mathf.Abs(sb.bx - sb.ax),
                 });
             }
             foreach (var br in _data.bridges)
@@ -1306,6 +1498,8 @@ namespace Schloss
             _pendingAction = null;
             _ridingElevId = null;
             _ridingSlideId = null;
+            _activeToyCycleIdx = -1;
+            _lastStandingCell = new Vector2Int(_data.spawn.x, _data.spawn.y);
 
             _hx = Mathf.Max(0f, _px - 0.55f);
             _hz = Mathf.Min(_data.size - 1, _pz + 0.5f);
@@ -2386,6 +2580,7 @@ namespace Schloss
 
         private void UpdateCharacters(float dt)
         {
+            if (_directMoveTimer > 0f) _directMoveTimer = Mathf.Max(0f, _directMoveTimer - dt);
             if (_path.Count > 0 && _ridingElevId == null && _ridingSlideId == null)
             {
                 var next = _path[0];
@@ -2424,7 +2619,7 @@ namespace Schloss
             }
             else
             {
-                _pMoving = false;
+                _pMoving = _directMoveTimer > 0f;
                 if (_pendingAction.HasValue)
                 {
                     var pa = _pendingAction.Value;

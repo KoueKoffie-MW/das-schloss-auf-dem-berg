@@ -29,6 +29,12 @@ namespace Schloss
         private Sprite _iconUpSprite;
         private Sprite _iconDownSprite;
         private Sprite _iconSlideSprite;
+        private Sprite _iconSlideVertSprite;
+        private Sprite _iconPlay;
+        private Sprite _iconOrbitL;
+        private Sprite _iconOrbitR;
+        private Sprite _cardUnselectedSprite;
+        private readonly Dictionary<HeroId, GameObject> _splashCheckBadges = new Dictionary<HeroId, GameObject>();
         private Sprite _iconBridgeSprite;
         private Sprite _iconFlower;
         private Sprite _iconRainbow;
@@ -74,6 +80,32 @@ namespace Schloss
         private Rect _lastSafeArea;
         private int _lastScreenW;
         private int _lastScreenH;
+        private bool _tvOverscan;
+        private bool _badgesVisible;
+        private bool _remoteOnlyBadges;
+
+        private readonly List<(GameObject go, Text lbl, string gpText, string tvText)> _adaptiveBadges = new List<(GameObject, Text, string, string)>();
+        private Image _focusRingImg;
+        private Button _focusedBtn;
+        private bool _hudFocusActive;
+        private bool _dollFocusActive;
+        private readonly List<Button> _focusOrder = new List<Button>();
+        private Button _splashPlayBtn;
+        private Button _wardCloseBtn;
+        private readonly List<Button> _wardOutfitBtns = new List<Button>();
+        private readonly List<Button> _parentBtns = new List<Button>();
+        private readonly List<Button> _dollBtns = new List<Button>();
+        private Button _celebNextBtn;
+        private Button _celebStayBtn;
+        private Button _wardBtn;
+        private Button _hintBtn;
+        private Button _twirlBtn;
+        private Button _timeBtn;
+        private Button _muteBtn;
+        private Button _parentBtn;
+        private Button _rotLBtn;
+        private Button _rotRBtn;
+        private GameObject _toyDockBadgeGo;
         private GameObject _wardrobeModal;
         private Transform _wardrobeGrid;
         private GameObject _parentModal;
@@ -135,12 +167,17 @@ namespace Schloss
             _circlePinkSprite = Palette.MakeRoundedSprite(64, 30f, Palette.UiPinkSoft, Palette.UiPinkMid, 4f);
             _circleGoldSprite = Palette.MakeRoundedSprite(64, 30f, Palette.UiCrownEmpty, Palette.GoldAccent, 4f);
             _cardSprite       = Palette.MakeRoundedSprite(64, 22f, Palette.UiCream, Palette.PureWhite, 4f);
+            _cardUnselectedSprite = Palette.MakeRoundedSprite(64, 22f, Palette.UiCream, new Color(0.90f, 0.66f, 0.78f, 1f), 3.5f);
             _btnPinkSprite    = Palette.MakeRoundedSprite(64, 28f, Palette.UiPinkMid, Palette.PureWhite, 4f);
             _toyFillSprite    = Palette.MakeRoundedSprite(64, 30f, Palette.PureWhite, Palette.PureWhite, 3.5f);
             _toyGlowRingSprite = Palette.MakeRingSprite(72, 6f);
             _iconUpSprite     = Palette.MakeArrowIconSprite(true);
             _iconDownSprite   = Palette.MakeArrowIconSprite(false);
-            _iconSlideSprite  = Palette.MakeSlideIconSprite();
+            _iconSlideSprite  = Palette.MakeSlideIconSprite(false);
+            _iconSlideVertSprite = Palette.MakeSlideIconSprite(true);
+            _iconPlay         = Palette.MakePlayIconSprite();
+            _iconOrbitL       = Palette.MakeOrbitIconSprite(false);
+            _iconOrbitR       = Palette.MakeOrbitIconSprite(true);
             _iconBridgeSprite = Palette.MakeBridgeIconSprite();
             _iconFlower       = Palette.MakeFlowerIconSprite();
             _iconRainbow      = Palette.MakeRainbowIconSprite();
@@ -182,6 +219,7 @@ namespace Schloss
             BuildDollhouseModal(canvasGo.transform);
             BuildDressBanner(canvasGo.transform);
             BuildCelebrationModal(canvasGo.transform);
+            BuildFocusRing(canvasGo.transform);
 
             if (_game != null)
             {
@@ -234,24 +272,31 @@ namespace Schloss
                         entry.rt.localScale = Vector3.one * (1.0f + Mathf.Abs(Mathf.Sin(Time.unscaledTime * 5.0f)) * 0.06f);
                 }
             }
+            UpdateFocusRingVisual();
         }
 
         private void BuildSplash(Transform root)
         {
-            _splashPanel = MakePanel("SplashScreen", root, Palette.UiPinkSoft);
+            _splashPanel = MakePanel("SplashScreen", root, new Color(1f, 0.92f, 0.96f, 0.48f));
             Stretch(_splashPanel.GetComponent<RectTransform>());
 
-            var card = MakeImage("SplashCard", _splashPanel.transform, _cardSprite, Palette.PureWhite, true);
+            var card = MakeImage("SplashCard", _splashPanel.transform, _cardUnselectedSprite, Palette.PureWhite, true);
             SetRect(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620f, 490f));
 
+            var crown = MakeImage("SplashCrown", card.transform, _iconCrown, Palette.GoldAccent, false);
+            crown.preserveAspect = true;
+            crown.raycastTarget = false;
+            SetRect(crown.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -24f), new Vector2(40f, 40f));
+
             var title = MakeText("Title", card.transform, "Das Schloss auf dem Berg", 30, Palette.UiPinkDeep, FontStyle.Bold);
-            SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -48f), new Vector2(540f, 52f));
+            SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -64f), new Vector2(540f, 48f));
 
             HeroId[] heroes = { HeroId.Ansunet, HeroId.Mathilda };
             string[] labels = { "Ansunet & Hobbi", "Mathilda & Owley" };
             string[] sprites = { "hero_card_ansunet", "hero_card_mathilda" };
             float[] xs = { -138f, 138f };
             _splashHeroImgs.Clear();
+            _splashCheckBadges.Clear();
             for (int i = 0; i < 2; i++)
             {
                 var captured = heroes[i];
@@ -270,28 +315,38 @@ namespace Schloss
                     }
                     RefreshHeroSelectors();
                 });
-                SetRect(hBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.52f), new Vector2(0.5f, 0.52f), new Vector2(xs[i], 0f), new Vector2(246f, 258f));
+                SetRect(hBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.50f), new Vector2(0.5f, 0.50f), new Vector2(xs[i], 0f), new Vector2(246f, 254f));
                 _splashHeroImgs[captured] = hBtn.GetComponent<Image>();
 
                 var portSp = LoadSprite(sprites[i]) ?? LoadSprite("icon-512");
                 var port = MakeImage("Portrait", hBtn.transform, portSp, Palette.PureWhite, false);
                 port.preserveAspect = true;
                 port.raycastTarget = false;
-                SetRect(port.rectTransform, new Vector2(0.5f, 0.58f), new Vector2(0.5f, 0.58f), Vector2.zero, new Vector2(188f, 188f));
+                SetRect(port.rectTransform, new Vector2(0.5f, 0.58f), new Vector2(0.5f, 0.58f), Vector2.zero, new Vector2(182f, 182f));
 
                 var lbl = MakeText("Label", hBtn.transform, labels[i], 20, Palette.UiPinkDeep, FontStyle.Bold);
                 lbl.raycastTarget = false;
                 SetRect(lbl.rectTransform, new Vector2(0.5f, 0.13f), new Vector2(0.5f, 0.13f), Vector2.zero, new Vector2(226f, 36f));
+
+                var starBadge = MakeImage("SelectedStar", hBtn.transform, _circleGoldSprite, Palette.GoldAccent, true);
+                starBadge.raycastTarget = false;
+                SetRect(starBadge.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-14f, -14f), new Vector2(34f, 34f));
+                var starGlyph = MakeImage("Star", starBadge.transform, _iconStar, Palette.PureWhite, false);
+                starGlyph.raycastTarget = false;
+                Stretch(starGlyph.rectTransform, 6f);
+                _splashCheckBadges[captured] = starBadge.gameObject;
             }
             RefreshHeroSelectors();
 
-            var playBtn = MakeButton("PlayBtn", card.transform, _btnPinkSprite, "Play", 28, Palette.PureWhite, () =>
+            _splashPlayBtn = MakeIconButton("PlayBtn", card.transform, _btnPinkSprite, _iconPlay, 52f, Palette.PureWhite, () =>
             {
                 _splashPanel.SetActive(false);
                 _hudPanel.SetActive(true);
                 _game?.StartGame();
+                RefreshFocusTarget();
             });
-            SetRect(playBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.12f), new Vector2(0.5f, 0.12f), Vector2.zero, new Vector2(210f, 68f));
+            SetRect(_splashPlayBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.11f), new Vector2(0.5f, 0.11f), Vector2.zero, new Vector2(210f, 74f));
+            AddAdaptiveBadge(_splashPlayBtn.transform, "A", "OK", Palette.Hex("#16A34A"), new Vector2(6f, 2f));
         }
 
         private void RefreshHeroSelectors()
@@ -300,8 +355,12 @@ namespace Schloss
             foreach (var kv in _splashHeroImgs)
             {
                 if (kv.Value == null) continue;
-                kv.Value.sprite = kv.Key == cur ? _circlePinkSprite : _cardSprite;
-                kv.Value.color = kv.Key == cur ? Palette.PureWhite : new Color(0.95f, 0.92f, 0.96f, 1f);
+                bool sel = kv.Key == cur;
+                kv.Value.sprite = sel ? _circlePinkSprite : _cardUnselectedSprite;
+                kv.Value.color = sel ? Palette.PureWhite : new Color(0.98f, 0.96f, 0.98f, 1f);
+                kv.Value.rectTransform.localScale = Vector3.one;
+                if (_splashCheckBadges.TryGetValue(kv.Key, out var badge) && badge != null)
+                    badge.SetActive(sel);
             }
             foreach (var kv in _wardHeroImgs)
                 if (kv.Value != null) kv.Value.sprite = kv.Key == cur ? _circlePinkSprite : _pillSprite;
@@ -355,14 +414,14 @@ namespace Schloss
                 _dressPips.Add(p);
             }
 
-            // Top-Right: 3 Zero-Reading Island Icon Buttons + Sun/Moon + Speaker + 2s Parent Gear
+            // Top-Right: 3 Zero-Reading Island Icon Buttons (spaced cleanly apart from system utilities)
             DioramaId[] idList = { DioramaId.RoseFountain, DioramaId.RainbowElevator, DioramaId.CastleTower };
             Sprite[] zoneIcons = { _iconFlower, _iconRainbow, _iconCastle };
             for (int i = 0; i < 3; i++)
             {
                 var captured = idList[i];
                 var btn = MakeIconButton("Zone_" + captured, _hudSafeArea, _circleSprite, zoneIcons[i], 34f, Palette.UiPinkDeep, () => _game?.SwitchDiorama(captured));
-                float xOff = -(400f - i * 68f);
+                float xOff = -(426f - i * 68f);
                 SetRect(btn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(xOff, -44f), new Vector2(58f, 58f));
                 var star = MakeImage("Star_" + captured, btn.transform, _iconStar, Palette.GoldAccent, false);
                 star.raycastTarget = false;
@@ -370,54 +429,62 @@ namespace Schloss
                 star.gameObject.SetActive(false);
                 _zoneBtns[captured] = btn;
                 _zoneStars[captured] = star.gameObject;
+                if (i == 1) AddAdaptiveBadge(btn.transform, "RT", "", Palette.Hex("#EC4899"), new Vector2(-2f, -2f));
             }
 
-            var timeBtn = MakeIconButton("TimeBtn", _hudSafeArea, _circleSprite, _iconSun, 32f, Palette.UiInk, () => _game?.CycleTimeOfDay());
-            SetRect(timeBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-180f, -44f), new Vector2(58f, 58f));
-            _timeBtnIcon = timeBtn.transform.Find("Icon").GetComponent<Image>();
+            _timeBtn = MakeIconButton("TimeBtn", _hudSafeArea, _circleSprite, _iconSun, 32f, Palette.UiInk, () => _game?.CycleTimeOfDay());
+            SetRect(_timeBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-180f, -44f), new Vector2(58f, 58f));
+            _timeBtnIcon = _timeBtn.transform.Find("Icon").GetComponent<Image>();
+            AddAdaptiveBadge(_timeBtn.transform, "LT", "", Palette.Hex("#F59E0B"), new Vector2(-2f, -2f));
 
-            var muteBtn = MakeIconButton("MuteBtn", _hudSafeArea, _circleSprite, _iconSpeakerOn, 32f, Palette.UiInk, () => _game?.ToggleMute());
-            SetRect(muteBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-112f, -44f), new Vector2(58f, 58f));
-            _muteBtnIcon = muteBtn.transform.Find("Icon").GetComponent<Image>();
+            _muteBtn = MakeIconButton("MuteBtn", _hudSafeArea, _circleSprite, _iconSpeakerOn, 32f, Palette.UiInk, () => _game?.ToggleMute());
+            SetRect(_muteBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-112f, -44f), new Vector2(58f, 58f));
+            _muteBtnIcon = _muteBtn.transform.Find("Icon").GetComponent<Image>();
 
-            var parentBtn = MakeIconButton("ParentBtn", _hudSafeArea, _circleSprite, _iconGear, 32f, Palette.UiInk, () => { });
-            SetRect(parentBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-44f, -44f), new Vector2(58f, 58f));
-            _parentRing = MakeImage("HoldRing", parentBtn.transform, _circlePinkSprite, Palette.UiPinkDeep, false);
+            _parentBtn = MakeIconButton("ParentBtn", _hudSafeArea, _circleSprite, _iconGear, 32f, Palette.UiInk, () => { });
+            SetRect(_parentBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-44f, -44f), new Vector2(58f, 58f));
+            _parentRing = MakeImage("HoldRing", _parentBtn.transform, _circlePinkSprite, Palette.UiPinkDeep, false);
             _parentRing.type = Image.Type.Filled;
             _parentRing.fillMethod = Image.FillMethod.Radial360;
             _parentRing.fillAmount = 0f;
             _parentRing.raycastTarget = false;
             Stretch(_parentRing.rectTransform);
-            var holdTrigger = parentBtn.gameObject.AddComponent<ParentHoldTrigger>();
+            var holdTrigger = _parentBtn.gameObject.AddComponent<ParentHoldTrigger>();
             holdTrigger.OnDown = () => { _parentHolding = true; _parentHoldProgress = 0f; };
             holdTrigger.OnUp   = () => { _parentHolding = false; _parentHoldProgress = 0f; if (_parentRing != null) _parentRing.fillAmount = 0f; };
+            AddAdaptiveBadge(_parentBtn.transform, "≡", "≡", Palette.Hex("#475569"), new Vector2(-2f, -2f));
 
-            // Bottom-Left: Chunky 90° Rotate Buttons
-            var rotL = MakeButton("RotateLeftBtn", _hudSafeArea, _circlePinkSprite, "<", 30, Palette.UiPinkDeep, () => _game?.RotateCamera(-1));
-            SetRect(rotL.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(52f, 52f), new Vector2(72f, 72f));
+            // Bottom-Left: Chunky 90° Rotate Buttons (distinct < / > silhouette vs Twirl!)
+            _rotLBtn = MakeButton("RotateLeftBtn", _hudSafeArea, _circlePinkSprite, "<", 32, Palette.UiPinkDeep, () => _game?.RotateCamera(-1));
+            SetRect(_rotLBtn.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(52f, 52f), new Vector2(72f, 72f));
+            AddAdaptiveBadge(_rotLBtn.transform, "LB", "", Palette.Hex("#7C3AED"), new Vector2(-2f, -2f));
 
-            var rotR = MakeButton("RotateRightBtn", _hudSafeArea, _circlePinkSprite, ">", 30, Palette.UiPinkDeep, () => _game?.RotateCamera(1));
-            SetRect(rotR.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(138f, 52f), new Vector2(72f, 72f));
+            _rotRBtn = MakeButton("RotateRightBtn", _hudSafeArea, _circlePinkSprite, ">", 32, Palette.UiPinkDeep, () => _game?.RotateCamera(1));
+            SetRect(_rotRBtn.GetComponent<RectTransform>(), new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(138f, 52f), new Vector2(72f, 72f));
+            AddAdaptiveBadge(_rotRBtn.transform, "RB", "▶", Palette.Hex("#7C3AED"), new Vector2(-2f, -2f));
 
             // Bottom-Right: Zero-Reading Icon Actions (Door, Dress, Wand Hint, Spin)
             _enterCastleBtn = MakeIconButton("EnterCastleBtn", _hudSafeArea, _circleGoldSprite, _iconDoor, 36f, Palette.UiInk, () => _game?.RequestEnterCastle());
-            SetRect(_enterCastleBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-286f, 52f), new Vector2(68f, 68f));
+            SetRect(_enterCastleBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-296f, 52f), new Vector2(68f, 68f));
             _enterCastleBtn.gameObject.SetActive(false);
 
-            var wardBtn = MakeIconButton("WardrobeBtn", _hudSafeArea, _circleSprite, _iconDress, 36f, Palette.UiPinkDeep, OpenWardrobe);
-            SetRect(wardBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-206f, 52f), new Vector2(68f, 68f));
+            _wardBtn = MakeIconButton("WardrobeBtn", _hudSafeArea, _circleSprite, _iconDress, 36f, Palette.UiPinkDeep, OpenWardrobe);
+            SetRect(_wardBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-210f, 52f), new Vector2(68f, 68f));
+            AddAdaptiveBadge(_wardBtn.transform, "B", "", Palette.Hex("#DC2626"), new Vector2(-2f, -2f));
 
-            var hintBtn = MakeIconButton("HintBtn", _hudSafeArea, _circleSprite, _iconWand, 36f, Palette.UiInk, () => _game?.SummonFairyHint());
-            SetRect(hintBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-128f, 52f), new Vector2(68f, 68f));
+            _hintBtn = MakeIconButton("HintBtn", _hudSafeArea, _circleSprite, _iconWand, 36f, Palette.UiInk, () => _game?.SummonFairyHint());
+            SetRect(_hintBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-130f, 52f), new Vector2(68f, 68f));
+            AddAdaptiveBadge(_hintBtn.transform, "Y", "", Palette.Hex("#D97706"), new Vector2(-2f, -2f));
 
-            var twirlBtn = MakeIconButton("TwirlBtn", _hudSafeArea, _btnPinkSprite, _iconSpin, 38f, Palette.PureWhite, () => _game?.TriggerTwirl());
-            SetRect(twirlBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-50f, 52f), new Vector2(68f, 68f));
+            _twirlBtn = MakeIconButton("TwirlBtn", _hudSafeArea, _btnPinkSprite, _iconSpin, 38f, Palette.PureWhite, () => _game?.TriggerTwirl());
+            SetRect(_twirlBtn.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-50f, 52f), new Vector2(68f, 68f));
+            AddAdaptiveBadge(_twirlBtn.transform, "A", "OK", Palette.Hex("#16A34A"), new Vector2(-2f, -2f));
 
             // Bottom-Center: Dedicated Color-Coded Mechanism Control Dock (Slide Blocks, Elevators, Rainbow Bridges)
-            var toyDock = MakeImage("ToyDock", _hudSafeArea, _pillSprite, new Color(1f, 1f, 1f, 0.92f), true);
+            var toyDock = MakeImage("ToyDock", _hudSafeArea, _pillSprite, new Color(1f, 1f, 1f, 0.94f), true);
             _toyDockRt = toyDock.rectTransform;
             _toyDockRow = toyDock.transform;
-            SetRect(_toyDockRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-30f, 52f), new Vector2(240f, 80f));
+            SetRect(_toyDockRt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(-34f, 52f), new Vector2(240f, 80f));
             var dockLayout = toyDock.gameObject.AddComponent<HorizontalLayoutGroup>();
             dockLayout.childAlignment = TextAnchor.MiddleCenter;
             dockLayout.spacing = 14f;
@@ -426,6 +493,7 @@ namespace Schloss
             dockLayout.childControlHeight = false;
             dockLayout.childForceExpandWidth = false;
             dockLayout.childForceExpandHeight = false;
+            _toyDockBadgeGo = AddAdaptiveBadge(toyDock.transform, "X", "≡", Palette.Hex("#2563EB"), Vector2.zero, true, true);
             toyDock.gameObject.SetActive(false);
         }
 
@@ -436,6 +504,16 @@ namespace Schloss
             int h = Screen.height;
             if (w <= 0 || h <= 0) return;
             Rect sa = Screen.safeArea;
+            if (_tvOverscan)
+            {
+                float mx = w * 0.055f;
+                float my = h * 0.055f;
+                float xMin = Mathf.Max(sa.xMin, mx);
+                float yMin = Mathf.Max(sa.yMin, my);
+                float xMax = Mathf.Min(sa.xMax, w - mx);
+                float yMax = Mathf.Min(sa.yMax, h - my);
+                sa = Rect.MinMaxRect(xMin, yMin, Mathf.Max(xMin + 10f, xMax), Mathf.Max(yMin + 10f, yMax));
+            }
             if (!force && sa == _lastSafeArea && w == _lastScreenW && h == _lastScreenH) return;
             _lastSafeArea = sa;
             _lastScreenW = w;
@@ -473,8 +551,9 @@ namespace Schloss
                 _wardHeroImgs[captured] = wb.GetComponent<Image>();
             }
 
-            var close = MakeIconButton("CloseBtn", card.transform, _circlePinkSprite, _iconClose, 26f, Palette.UiPinkDeep, CloseModals);
-            SetRect(close.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-42f, -42f), new Vector2(54f, 54f));
+            _wardCloseBtn = MakeIconButton("CloseBtn", card.transform, _circlePinkSprite, _iconClose, 26f, Palette.UiPinkDeep, CloseModals);
+            SetRect(_wardCloseBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-42f, -42f), new Vector2(54f, 54f));
+            AddAdaptiveBadge(_wardCloseBtn.transform, "B", "BACK", Palette.Hex("#EF4444"), new Vector2(0f, 6f));
 
             var gridGo = new GameObject("Grid");
             gridGo.transform.SetParent(card.transform, false);
@@ -499,6 +578,7 @@ namespace Schloss
             var title = MakeText("Title", card.transform, "Parent Settings", 26, Palette.UiPinkDeep, FontStyle.Bold);
             SetRect(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(360f, 48f));
 
+            _parentBtns.Clear();
             var close = MakeButton("CloseBtn", card.transform, _circlePinkSprite, "X", 22, Palette.UiPinkDeep, CloseModals);
             SetRect(close.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-40f, -40f), new Vector2(52f, 52f));
 
@@ -510,6 +590,7 @@ namespace Schloss
             });
             SetRect(freeBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.66f), new Vector2(0.5f, 0.66f), Vector2.zero, new Vector2(400f, 60f));
             _freeRoamLabel = freeBtn.GetComponentInChildren<Text>();
+            _parentBtns.Add(freeBtn);
 
             var langTitle = MakeText("LangLabel", card.transform, "Spoken Language", 20, Palette.UiInk, FontStyle.Bold);
             SetRect(langTitle.rectTransform, new Vector2(0.5f, 0.48f), new Vector2(0.5f, 0.48f), Vector2.zero, new Vector2(300f, 34f));
@@ -522,6 +603,7 @@ namespace Schloss
                 var lb = MakeButton("Lang_" + captured, card.transform, _pillSprite, names[i], 19, Palette.UiInk, () => _game?.SetLanguage(captured));
                 SetRect(lb.GetComponent<RectTransform>(), new Vector2(0.5f, 0.36f), new Vector2(0.5f, 0.36f), new Vector2(-140f + i * 140f, 0f), new Vector2(126f, 52f));
                 _langBtns[captured] = lb;
+                _parentBtns.Add(lb);
             }
 
             var resetBtn = MakeButton("ResetBtn", card.transform, _circlePinkSprite, "Reset Progress", 19, Palette.UiPinkDeep, () =>
@@ -540,6 +622,8 @@ namespace Schloss
             });
             SetRect(resetBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), Vector2.zero, new Vector2(280f, 54f));
             _resetBtnText = resetBtn.GetComponentInChildren<Text>();
+            _parentBtns.Add(resetBtn);
+            _parentBtns.Add(close);
         }
 
         private void BuildDollhouseModal(Transform root)
@@ -554,20 +638,25 @@ namespace Schloss
             DollhouseRoom[] rooms = { DollhouseRoom.Salon, DollhouseRoom.Tea, DollhouseRoom.Bedroom };
             Sprite[] rIcons = { _iconCrown, _iconTeacup, _iconBed };
             _dollTabImgs.Clear();
+            _dollBtns.Clear();
             for (int i = 0; i < 3; i++)
             {
                 var captured = rooms[i];
                 var b = MakeIconButton("Room_" + captured, _dollhouseModal.transform, _circleSprite, rIcons[i], 38f, Palette.UiPinkDeep, () => SetDollhouseRoom(captured));
                 SetRect(b.GetComponent<RectTransform>(), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(-92f + i * 92f, -48f), new Vector2(68f, 68f));
                 _dollTabImgs[captured] = b.GetComponent<Image>();
+                _dollBtns.Add(b);
             }
 
             // Top-Right: Dress button (change outfit inside the castle!) + Close button
             var dressBtn = MakeIconButton("DollDressBtn", _dollhouseModal.transform, _circleSprite, _iconDress, 34f, Palette.UiPinkDeep, OpenWardrobe);
             SetRect(dressBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-124f, -48f), new Vector2(62f, 62f));
+            _dollBtns.Add(dressBtn);
 
             var exitBtn = MakeIconButton("ExitDollhouse", _dollhouseModal.transform, _circlePinkSprite, _iconClose, 30f, Palette.UiPinkDeep, CloseModals);
             SetRect(exitBtn.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -48f), new Vector2(62f, 62f));
+            AddAdaptiveBadge(exitBtn.transform, "B", "BACK", Palette.Hex("#EF4444"), new Vector2(0f, 6f));
+            _dollBtns.Add(exitBtn);
         }
 
         private void BuildCelebrationModal(Transform root)
@@ -591,31 +680,34 @@ namespace Schloss
             SetRect(_celebrationHeroImg.rectTransform, new Vector2(0.5f, 0.54f), new Vector2(0.5f, 0.54f), Vector2.zero, new Vector2(188f, 188f));
 
             // Big icon-driven Next Island / Enter Castle button
-            var nextBtn = MakeButton("NextIslandBtn", card.transform, _btnPinkSprite, "", 16, Palette.PureWhite, () =>
+            _celebNextBtn = MakeButton("NextIslandBtn", card.transform, _btnPinkSprite, "", 16, Palette.PureWhite, () =>
             {
                 _celebrationModal.SetActive(false);
                 if (_game != null) _game.ModalOpen = false;
                 if (_celebratedIsland == DioramaId.RoseFountain) _game?.SwitchDiorama(DioramaId.RainbowElevator);
                 else if (_celebratedIsland == DioramaId.RainbowElevator) _game?.SwitchDiorama(DioramaId.CastleTower);
                 else _game?.RequestEnterCastle();
+                RefreshFocusTarget();
             });
-            SetRect(nextBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), new Vector2(-46f, 0f), new Vector2(170f, 68f));
-            _celebrationNextIcon = MakeImage("DestIcon", nextBtn.transform, _iconRainbow, Palette.PureWhite, false);
+            SetRect(_celebNextBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), new Vector2(-46f, 0f), new Vector2(170f, 68f));
+            AddAdaptiveBadge(_celebNextBtn.transform, "A", "OK", Palette.Hex("#22C55E"), new Vector2(8f, 6f));
+            _celebrationNextIcon = MakeImage("DestIcon", _celebNextBtn.transform, _iconRainbow, Palette.PureWhite, false);
             _celebrationNextIcon.preserveAspect = true;
             _celebrationNextIcon.raycastTarget = false;
             SetRect(_celebrationNextIcon.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(-24f, 0f), new Vector2(40f, 40f));
-            var arrowIcon = MakeImage("ArrowIcon", nextBtn.transform, _iconNext, Palette.PureWhite, false);
+            var arrowIcon = MakeImage("ArrowIcon", _celebNextBtn.transform, _iconNext, Palette.PureWhite, false);
             arrowIcon.preserveAspect = true;
             arrowIcon.raycastTarget = false;
             SetRect(arrowIcon.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(30f, 0f), new Vector2(36f, 36f));
 
             // Keep exploring checkmark button
-            var stayBtn = MakeIconButton("StayBtn", card.transform, _circleSprite, _iconCheck, 34f, Palette.UiPinkDeep, () =>
+            _celebStayBtn = MakeIconButton("StayBtn", card.transform, _circleSprite, _iconCheck, 34f, Palette.UiPinkDeep, () =>
             {
                 _celebrationModal.SetActive(false);
                 if (_game != null) _game.ModalOpen = false;
+                RefreshFocusTarget();
             });
-            SetRect(stayBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), new Vector2(96f, 0f), new Vector2(68f, 68f));
+            SetRect(_celebStayBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), new Vector2(96f, 0f), new Vector2(68f, 68f));
         }
 
         private void ShowCelebration(DioramaId id)
@@ -629,6 +721,7 @@ namespace Schloss
                 _celebrationNextIcon.sprite = id == DioramaId.RoseFountain ? _iconRainbow : id == DioramaId.RainbowElevator ? _iconCastle : _iconDoor;
             _celebrationModal.SetActive(true);
             if (_game != null) _game.ModalOpen = true;
+            RefreshFocusTarget();
         }
 
         private void BuildDressBanner(Transform root)
@@ -651,6 +744,7 @@ namespace Schloss
             for (int i = _wardrobeGrid.childCount - 1; i >= 0; i--)
                 Destroy(_wardrobeGrid.GetChild(i).gameObject);
 
+            _wardOutfitBtns.Clear();
             var snap = _game.GetSnapshot();
             string heroPrefix = snap.selectedHero == HeroId.Mathilda ? "mathilda_" : "ansunet_";
             RefreshHeroSelectors();
@@ -665,6 +759,7 @@ namespace Schloss
                     CloseModals();
                 });
                 card.interactable = ok;
+                _wardOutfitBtns.Add(card);
                 var sp = LoadSprite(heroPrefix + outfit) ?? LoadSprite("ansunet_" + outfit);
                 var img = MakeImage("Portrait", card.transform, sp, ok ? Palette.PureWhite : Palette.UiOverlayShade, false);
                 img.preserveAspect = true;
@@ -672,6 +767,7 @@ namespace Schloss
             }
             _wardrobeModal.SetActive(true);
             _game.ModalOpen = true;
+            RefreshFocusTarget();
         }
 
         private void OpenParentModal()
@@ -680,16 +776,20 @@ namespace Schloss
             ApplySnapshot(_game.GetSnapshot());
             _parentModal.SetActive(true);
             _game.ModalOpen = true;
+            RefreshFocusTarget();
         }
 
         private void OpenDollhouse()
         {
             if (_hudPanel != null) _hudPanel.SetActive(false);
             if (_celebrationModal != null) _celebrationModal.SetActive(false);
+            _hudFocusActive = false;
+            _dollFocusActive = false;
             _dollhouseModal.SetActive(true);
             _game?.SetDollhouseOpen(true, DollhouseRoom.Salon);
             UpdateDollTabVisuals(DollhouseRoom.Salon);
             _game?.Audio?.PlayVoice("castle_inside", true);
+            RefreshFocusTarget();
         }
 
         private void SetDollhouseRoom(DollhouseRoom room)
@@ -715,11 +815,14 @@ namespace Schloss
             // Closing Wardrobe while inside Dollhouse keeps the player inside the Dollhouse!
             if (wasInDollhouse && _game != null && _game.DollhouseOpen)
             {
+                RefreshFocusTarget();
                 return;
             }
+            _dollFocusActive = false;
             if (_dollhouseModal != null) _dollhouseModal.SetActive(false);
             if (_hudPanel != null && (_splashPanel == null || !_splashPanel.activeSelf)) _hudPanel.SetActive(true);
             if (_game != null) _game.SetDollhouseOpen(false);
+            RefreshFocusTarget();
         }
 
         private void ShowDressBanner(OutfitId id)
@@ -789,6 +892,7 @@ namespace Schloss
                 for (int i = _toyDockRow.childCount - 1; i >= 0; i--)
                 {
                     var old = _toyDockRow.GetChild(i).gameObject;
+                    if (old == _toyDockBadgeGo) continue;
                     old.transform.SetParent(null, false);
                     if (Application.isPlaying) Destroy(old);
                     else DestroyImmediate(old);
@@ -840,20 +944,22 @@ namespace Schloss
                         pulsing = false,
                     });
                 }
+                if (_toyDockBadgeGo != null) _toyDockBadgeGo.transform.SetAsLastSibling();
             }
 
             for (int i = 0; i < toys.Count && i < _toyEntries.Count; i++)
             {
                 var toy = toys[i];
                 var entry = _toyEntries[i];
-                entry.bgImg.color = toy.color;
+                Color.RGBToHSV(toy.color, out float hh, out float hs, out float hv);
+                entry.bgImg.color = Color.HSVToRGB(hh, Mathf.Max(hs, 0.62f), Mathf.Min(hv, 0.84f));
                 switch (toy.kind)
                 {
                     case ToyKind.Elevator:
                         entry.iconImg.sprite = toy.isActive ? _iconDownSprite : _iconUpSprite;
                         break;
                     case ToyKind.SlideBlock:
-                        entry.iconImg.sprite = _iconSlideSprite;
+                        entry.iconImg.sprite = toy.isVertical ? _iconSlideVertSprite : _iconSlideSprite;
                         break;
                     case ToyKind.Bridge:
                         entry.iconImg.sprite = _iconBridgeSprite;
@@ -1016,6 +1122,340 @@ namespace Schloss
             rt.anchorMax = anchorMax;
             rt.anchoredPosition = pos;
             rt.sizeDelta = size;
+        }
+
+        /// <summary>Enables or disables TV overscan safe-area inset and adaptive controller/remote button badges.</summary>
+        public void SetTvAndControllerState(bool tvOverscan, bool showBadges, bool remoteOnlyBadges)
+        {
+            EnsureBuilt();
+            if (_tvOverscan != tvOverscan)
+            {
+                _tvOverscan = tvOverscan;
+                ApplySafeArea(true);
+            }
+            if (_badgesVisible != showBadges || _remoteOnlyBadges != remoteOnlyBadges)
+            {
+                _badgesVisible = showBadges;
+                _remoteOnlyBadges = remoteOnlyBadges;
+                foreach (var b in _adaptiveBadges)
+                {
+                    if (b.go == null) continue;
+                    string txt = remoteOnlyBadges ? b.tvText : b.gpText;
+                    bool vis = showBadges && !string.IsNullOrEmpty(txt);
+                    b.go.SetActive(vis);
+                    if (vis && b.lbl != null) b.lbl.text = txt;
+                }
+            }
+            RefreshFocusTarget();
+        }
+
+        public void PreviewSetBadgesForCapture(bool tvOverscan, bool showBadges, bool remoteOnly, bool showFocusRing = false)
+        {
+            _hudFocusActive = showFocusRing;
+            SetTvAndControllerState(tvOverscan, showBadges, remoteOnly);
+            Canvas.ForceUpdateCanvases();
+            UpdateFocusRingVisual();
+            Canvas.ForceUpdateCanvases();
+        }
+
+        public bool IsSplashOpen => _splashPanel != null && _splashPanel.activeSelf;
+        public bool IsWardrobeOpen => _wardrobeModal != null && _wardrobeModal.activeSelf;
+        public bool IsParentOpen => _parentModal != null && _parentModal.activeSelf;
+        public bool IsCelebrationOpen => _celebrationModal != null && _celebrationModal.activeSelf;
+        public bool IsDollhouseOpen => _dollhouseModal != null && _dollhouseModal.activeSelf;
+        public bool IsAnyOverlayOpen => IsSplashOpen || IsWardrobeOpen || IsParentOpen || IsCelebrationOpen;
+        public bool IsFocusBarActive => (_hudFocusActive && !IsDollhouseOpen && !IsAnyOverlayOpen) || (_dollFocusActive && IsDollhouseOpen && !IsWardrobeOpen);
+
+        public void ToggleMenuFocusBar()
+        {
+            EnsureBuilt();
+            if (IsAnyOverlayOpen) return;
+            if (IsDollhouseOpen)
+            {
+                _dollFocusActive = !_dollFocusActive;
+            }
+            else
+            {
+                _hudFocusActive = !_hudFocusActive;
+            }
+            RefreshFocusTarget();
+            _game?.Audio?.PlayChime("tap");
+        }
+
+        public void CycleDollhouseRoom(int delta)
+        {
+            EnsureBuilt();
+            if (!IsDollhouseOpen) return;
+            int next = ((int)_dollRoom + delta + 3) % 3;
+            SetDollhouseRoom((DollhouseRoom)next);
+            RefreshFocusTarget();
+        }
+
+        public void OpenWardrobeFromInput()
+        {
+            EnsureBuilt();
+            if (IsSplashOpen || IsParentOpen || IsCelebrationOpen) return;
+            _hudFocusActive = false;
+            _dollFocusActive = false;
+            OpenWardrobe();
+        }
+
+        public bool HandleBackAction()
+        {
+            EnsureBuilt();
+            if (IsWardrobeOpen || IsParentOpen || IsCelebrationOpen)
+            {
+                CloseModals();
+                _game?.Audio?.PlayChime("tap");
+                return true;
+            }
+            if (_hudFocusActive || _dollFocusActive)
+            {
+                _hudFocusActive = false;
+                _dollFocusActive = false;
+                RefreshFocusTarget();
+                _game?.Audio?.PlayChime("tap");
+                return true;
+            }
+            if (IsDollhouseOpen)
+            {
+                CloseModals();
+                _game?.Audio?.PlayChime("tap");
+                return true;
+            }
+            return false;
+        }
+
+        public void NavigateFocus(Vector2 dir)
+        {
+            RebuildFocusOrder();
+            if (_focusOrder.Count == 0) return;
+
+            if (_focusedBtn == null || !_focusOrder.Contains(_focusedBtn))
+            {
+                _focusedBtn = _focusOrder[0];
+                UpdateFocusRingVisual();
+                return;
+            }
+
+            if (dir.sqrMagnitude < 0.1f) return;
+            Vector2 dNorm = dir.normalized;
+            Vector3 curCenter = GetButtonWorldCenter(_focusedBtn);
+
+            Button best = null;
+            float bestScore = float.MaxValue;
+            foreach (var cand in _focusOrder)
+            {
+                if (cand == _focusedBtn) continue;
+                Vector3 cCenter = GetButtonWorldCenter(cand);
+                Vector2 delta = new Vector2(cCenter.x - curCenter.x, cCenter.y - curCenter.y);
+                float dist = delta.magnitude;
+                if (dist < 1f) continue;
+                float align = Vector2.Dot(delta / dist, dNorm);
+                if (align <= 0.30f) continue;
+                float score = dist * (1.6f - align);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = cand;
+                }
+            }
+
+            if (best == null)
+            {
+                int idx = _focusOrder.IndexOf(_focusedBtn);
+                int step = (dNorm.x + -dNorm.y) >= 0f ? 1 : -1;
+                best = _focusOrder[(idx + step + _focusOrder.Count) % _focusOrder.Count];
+            }
+
+            if (best != null && best != _focusedBtn)
+            {
+                _focusedBtn = best;
+                _game?.Audio?.PlayChime("tap");
+                UpdateFocusRingVisual();
+            }
+        }
+
+        public void ConfirmFocused()
+        {
+            RebuildFocusOrder();
+            if (_focusOrder.Count == 0) return;
+            if (_focusedBtn == null || !_focusOrder.Contains(_focusedBtn))
+                _focusedBtn = _focusOrder[0];
+            if (_focusedBtn == null) return;
+
+            if (_focusedBtn == _parentBtn)
+            {
+                _hudFocusActive = false;
+                OpenParentModal();
+                return;
+            }
+            _focusedBtn.onClick?.Invoke();
+            RefreshFocusTarget();
+        }
+
+        private void RefreshFocusTarget()
+        {
+            RebuildFocusOrder();
+            if (_focusOrder.Count == 0)
+            {
+                _focusedBtn = null;
+                UpdateFocusRingVisual();
+                return;
+            }
+            if (_focusedBtn == null || !_focusOrder.Contains(_focusedBtn))
+            {
+                if (IsSplashOpen && _splashPlayBtn != null && _focusOrder.Contains(_splashPlayBtn))
+                    _focusedBtn = _splashPlayBtn;
+                else if (IsCelebrationOpen && _celebNextBtn != null && _focusOrder.Contains(_celebNextBtn))
+                    _focusedBtn = _celebNextBtn;
+                else
+                    _focusedBtn = _focusOrder[0];
+            }
+            UpdateFocusRingVisual();
+        }
+
+        private void RebuildFocusOrder()
+        {
+            _focusOrder.Clear();
+            void TryAdd(Button b)
+            {
+                if (b != null && b.gameObject.activeInHierarchy && b.interactable)
+                    _focusOrder.Add(b);
+            }
+
+            if (IsSplashOpen)
+            {
+                foreach (var img in _splashHeroImgs.Values)
+                    if (img != null) TryAdd(img.GetComponent<Button>());
+                TryAdd(_splashPlayBtn);
+            }
+            else if (IsWardrobeOpen)
+            {
+                foreach (var img in _wardHeroImgs.Values)
+                    if (img != null) TryAdd(img.GetComponent<Button>());
+                foreach (var b in _wardOutfitBtns) TryAdd(b);
+                TryAdd(_wardCloseBtn);
+            }
+            else if (IsParentOpen)
+            {
+                foreach (var b in _parentBtns) TryAdd(b);
+            }
+            else if (IsCelebrationOpen)
+            {
+                TryAdd(_celebNextBtn);
+                TryAdd(_celebStayBtn);
+            }
+            else if (IsDollhouseOpen && _dollFocusActive)
+            {
+                foreach (var b in _dollBtns) TryAdd(b);
+            }
+            else if (!IsDollhouseOpen && _hudFocusActive)
+            {
+                foreach (var entry in _toyEntries) TryAdd(entry.btn);
+                TryAdd(_enterCastleBtn);
+                TryAdd(_wardBtn);
+                TryAdd(_hintBtn);
+                TryAdd(_twirlBtn);
+                foreach (var zb in _zoneBtns.Values) TryAdd(zb);
+                TryAdd(_timeBtn);
+                TryAdd(_muteBtn);
+                TryAdd(_parentBtn);
+                TryAdd(_rotLBtn);
+                TryAdd(_rotRBtn);
+            }
+        }
+
+        private static Vector3 GetButtonWorldCenter(Button btn)
+        {
+            var rt = btn.GetComponent<RectTransform>();
+            return rt != null ? rt.TransformPoint(rt.rect.center) : btn.transform.position;
+        }
+
+        private void BuildFocusRing(Transform root)
+        {
+            var ringSprite = Palette.MakeRoundedSprite(64, 24f, new Color(Palette.GoldAccent.r, Palette.GoldAccent.g, Palette.GoldAccent.b, 0f), Palette.GoldAccent, 6.5f);
+            _focusRingImg = MakeImage("ControllerFocusRing", root, ringSprite, Palette.PureWhite, true);
+            _focusRingImg.raycastTarget = false;
+            _focusRingImg.gameObject.SetActive(false);
+        }
+
+        public void SetCaptureUiLayer(bool enableUiLayer)
+        {
+            if (_canvas == null) return;
+            int targetLayer = enableUiLayer ? 5 : 0;
+            if (_canvas.gameObject.layer != targetLayer)
+                SetLayerRecursive(_canvas.gameObject, targetLayer);
+        }
+
+        public void SetCaptureCamera(Camera cam)
+        {
+            if (_canvas == null || cam == null) return;
+            _canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            _canvas.worldCamera = cam;
+            _canvas.planeDistance = 1f;
+        }
+
+        private static void SetLayerRecursive(GameObject go, int layer)
+        {
+            go.layer = layer;
+            for (int i = 0; i < go.transform.childCount; i++)
+                SetLayerRecursive(go.transform.GetChild(i).gameObject, layer);
+        }
+
+        private void UpdateFocusRingVisual()
+        {
+            if (_focusRingImg == null) return;
+            bool show = _focusedBtn != null
+                && _focusedBtn.gameObject.activeInHierarchy
+                && (_badgesVisible || IsFocusBarActive || IsAnyOverlayOpen);
+            if (!_badgesVisible && !_hudFocusActive && !_dollFocusActive) show = false;
+            if (!show)
+            {
+                if (_focusRingImg.gameObject.activeSelf) _focusRingImg.gameObject.SetActive(false);
+                if (_canvas != null && _focusRingImg.transform.parent != _canvas.transform)
+                    _focusRingImg.transform.SetParent(_canvas.transform, false);
+                return;
+            }
+
+            if (_focusRingImg.transform.parent != _focusedBtn.transform)
+            {
+                _focusRingImg.transform.SetParent(_focusedBtn.transform, false);
+                var rrt = _focusRingImg.rectTransform;
+                rrt.anchorMin = Vector2.zero;
+                rrt.anchorMax = Vector2.one;
+                rrt.offsetMin = new Vector2(-8f, -8f);
+                rrt.offsetMax = new Vector2(8f, 8f);
+                _focusRingImg.gameObject.layer = _focusedBtn.gameObject.layer;
+            }
+            if (!_focusRingImg.gameObject.activeSelf) _focusRingImg.gameObject.SetActive(true);
+            float pulse = 1f + Mathf.Sin(Time.unscaledTime * 6.5f) * 0.045f;
+            _focusRingImg.transform.localScale = Vector3.one * pulse;
+            _focusRingImg.transform.SetAsLastSibling();
+        }
+
+        private GameObject AddAdaptiveBadge(Transform parent, string gpText, string tvText, Color bgCol, Vector2 offset, bool ignoreLayout = false, bool topCenter = false)
+        {
+            var badgeSprite = Palette.MakeRoundedSprite(64, 22f, bgCol, Palette.PureWhite, 4.5f);
+            var badge = MakeImage("Badge_" + gpText, parent, badgeSprite, Palette.PureWhite, true);
+            badge.raycastTarget = false;
+            var rt = badge.rectTransform;
+            float w = Mathf.Max(34f, Mathf.Max(gpText.Length, tvText.Length) * 10f + 18f);
+            if (topCenter)
+                SetRect(rt, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 6f) + offset, new Vector2(w, 24f));
+            else
+                SetRect(rt, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-4f, -4f) + offset, new Vector2(w, 24f));
+            if (ignoreLayout)
+            {
+                var le = badge.gameObject.AddComponent<LayoutElement>();
+                le.ignoreLayout = true;
+            }
+            var lbl = MakeText("Txt", badge.transform, gpText, 13, Palette.PureWhite, FontStyle.Bold);
+            lbl.raycastTarget = false;
+            Stretch(lbl.rectTransform);
+            badge.gameObject.SetActive(false);
+            _adaptiveBadges.Add((badge.gameObject, lbl, gpText, tvText));
+            return badge.gameObject;
         }
 
         private static void Stretch(RectTransform rt, float inset = 0f)

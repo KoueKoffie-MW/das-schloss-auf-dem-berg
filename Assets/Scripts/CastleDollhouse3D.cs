@@ -81,6 +81,7 @@ namespace Schloss
         private Vector3 _heroTarget = new Vector3(0f, 0f, 0.9f);
         private Vector3 _heroDir = new Vector3(0f, 0f, 1f);
         private float _walkPhase;
+        private float _directMoveTimer;
         private float _twirlTimer;
         private float _jumpTimer;
         private bool _onBed;
@@ -147,6 +148,85 @@ namespace Schloss
             if (!IsOpen) return;
             BuildRoom(room);
             _audio?.PlayChime("bridge");
+        }
+
+        public void MoveHeroDirect(Vector2 worldDir, float dt)
+        {
+            if (!IsOpen || _root == null || worldDir.sqrMagnitude < 0.001f) return;
+            _onBed = false;
+            _pendingHit = null;
+            Vector2 dir = worldDir.normalized;
+            float step = 2.85f * dt;
+            Vector3 next = _heroPos + new Vector3(dir.x * step, 0f, dir.y * step);
+            next.x = Mathf.Clamp(next.x, -2.45f, 2.45f);
+            next.z = Mathf.Clamp(next.z, -1.65f, 2.05f);
+            next.y = 0f;
+            _heroTarget = next;
+            _heroPos = next;
+            _heroDir = new Vector3(dir.x, 0f, dir.y);
+            _walkPhase += dt * 10f;
+            _directMoveTimer = 0.12f;
+        }
+
+        public void InteractNearest()
+        {
+            if (!IsOpen || _root == null) return;
+            if (Vector2.Distance(new Vector2(_heroPos.x, _heroPos.z), new Vector2(_compPos.x, _compPos.z)) < 1.35f)
+            {
+                TriggerCompanionJoy();
+                return;
+            }
+
+            DollhouseHitKind? bestKind = null;
+            float bestDist = 1.65f;
+            void Check(DollhouseHitKind kind, Vector2 pos)
+            {
+                float d = Vector2.Distance(new Vector2(_heroPos.x, _heroPos.z), pos);
+                if (d < bestDist) { bestDist = d; bestKind = kind; }
+            }
+
+            if (CurrentRoom == DollhouseRoom.Salon)
+            {
+                Check(DollhouseHitKind.Throne, new Vector2(-1.55f, -1.25f));
+                Check(DollhouseHitKind.Mirror, new Vector2(1.75f, -1.15f));
+                Check(DollhouseHitKind.Crown, new Vector2(0f, -1.35f));
+            }
+            else if (CurrentRoom == DollhouseRoom.Tea)
+            {
+                Check(DollhouseHitKind.Teapot, new Vector2(-0.35f, -0.35f));
+                Check(DollhouseHitKind.Cupcakes, new Vector2(0.45f, -0.35f));
+            }
+            else
+            {
+                Check(DollhouseHitKind.Bed, new Vector2(-0.45f, -0.95f));
+                Check(DollhouseHitKind.Lamp, new Vector2(1.65f, -1.25f));
+            }
+
+            if (!bestKind.HasValue)
+            {
+                _twirlTimer = 0.95f;
+                _compHappyTimer = 1.1f;
+                SpawnBurst(_heroPos + Vector3.up * 0.95f, 14, Palette.ParticlePetals);
+                _audio?.PlayChime("dress");
+                _audio?.PlayRandomVoice(new[] { "dress_twirl", "twirl_2" }, true);
+                return;
+            }
+
+            if (bestKind.Value == DollhouseHitKind.Lamp)
+            {
+                _nightLightDim = !_nightLightDim;
+                SpawnBurst(new Vector3(1.65f, 1.45f, -1.25f), 14, Palette.Rainbow);
+                _audio?.PlayChime("tap");
+                _audio?.PlayVoice("day_night", true);
+                return;
+            }
+            if (bestKind.Value == DollhouseHitKind.Bed)
+            {
+                _heroTarget = new Vector3(-0.35f, 0.56f, -0.90f);
+                _pendingHit = DollhouseHitKind.Bed;
+                return;
+            }
+            ExecutePending(bestKind.Value);
         }
 
         public void RefreshHero(HeroId hero, OutfitId outfit)
@@ -765,9 +845,10 @@ namespace Schloss
         {
             if (_heroGroup == null || _compGroup == null) return;
 
+            if (_directMoveTimer > 0f) _directMoveTimer = Mathf.Max(0f, _directMoveTimer - dt);
             Vector3 diff = _heroTarget - _heroPos;
             float dist = diff.magnitude;
-            bool moving = false;
+            bool moving = _directMoveTimer > 0f;
             if (dist > 0.08f)
             {
                 float step = Mathf.Min(dist, 2.8f * dt);

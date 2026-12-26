@@ -1,0 +1,15 @@
+# Daily Overnight Automation Log — *Das Schloss auf dem Berg*
+
+## 2026-12-26 — Fixed #16: Add NVIDIA Shield TV Pro (Android TV), Gamepad & Shield Remote Support
+
+- **Mode:** Mode A (selected open feature issue `#16` over `priority:low` polish issue `#15`).
+- **Implemented:**
+  - **Android TV Integration:** Enabled `PlayerSettings.Android.androidTVCompatibility`, `androidBannerEnabled`, `AndroidGamepadSupportLevel.SupportsGamepad`, and disabled `predictiveBackSupport`; added `Assets/Resources/Sprites/tv_banner.png` (`320x180`, NPOT preserved); added `Assets/Plugins/Android/SchlossTvActivity.java` (`UnityPlayerGameActivity` subclass forwarding `KEYCODE_DPAD_CENTER`, `KEYCODE_MENU`, `KEYCODE_MEDIA_PLAY_PAUSE`, and `KEYCODE_BACK` reliably to `GameRoot.OnAndroidTvKey`) and `Assets/Editor/SchlossPostBuildAndroid.cs` (`IPostGenerateGradleAndroidProject` manifest patch + `LEANBACK_LAUNCHER` / optional touchscreen assertions).
+  - **Unified Input & Direct Movement:** Added `Assets/Scripts/DioramaInputController.cs` supporting Bluetooth Gamepads (`Left Stick` / `D-Pad`, `Right Stick` orbit, `LB`/`RB`, `LT`/`RT`, `A`/`B`/`X`/`Y`, `Select`/`Start`), 5-button NVIDIA Shield TV Remote (`D-Pad`, `OK/DPAD_CENTER`, `Play/Pause`, `Menu`, `Back`), and desktop Keyboard controls; added `MoveHeroDirect`, `TryInteractContext`, `CycleAndActivateToy`, `SwitchToNextDiorama`, and `SwitchToNextHero` in `Assets/Scripts/DioramaGameController.cs`, direct room movement & `InteractNearest` in `Assets/Scripts/CastleDollhouse3D.cs`, and `ApplyControllerOrbit` in `Assets/Scripts/DioramaCameraRig.cs`.
+  - **Adaptive Zero-Reading TV UI & Polish:** Added 5.5% TV overscan safe-area inset, parented pulsing golden `ControllerFocusRing`, 2D spatial D-Pad/Stick focus navigation across Splash/Wardrobe/Parent/Celebration/Dollhouse/ToyDock, distinct horizontal/vertical slide block icons in `Palette.cs` + `DioramaTypes.cs`, zero-reading `▶` Splash Play icon, true-color HUD capture (`RenderWithHud`), and adaptive controller badges hidden on mobile touch devices. Added optional `BuildWindowsStandalone()` to `Assets/Editor/SchlossSceneBuilder.cs`.
+- **Verification & Gates:**
+  - `SetupProjectAndBuildScene`: PASS
+  - `VerifySceneRender`: PASS (`worldChildren=178, androidTV=true, tvBanner=320x180`)
+  - `BuildAndroidApk`: PASS (`Builds/DasSchlossAufDemBerg.apk`, `52,215,020` bytes)
+  - Shield TV Pro (`192.168.188.8:5555`): Installed silently while asleep (`adb install -r` Success) and verified `LEANBACK_LAUNCHER` resolves to `com.jansevanrensburg.dasschlossaufdemberg/com.unity3d.player.SchlossTvActivity`.
+  - Note on Independent Critic Rounds: Run 2/3 unprimed UI critics scored 4.5–5.8 / 10.0 primarily due to pre-existing canonical v2.1.0 HUD/character choices (rose count `0` + chest pips, Owley/Hobbi canonical textures, ToyDock arrow metaphors) plus #16 badge/focus/banner issues; all #16-specific defects (focus ring offset, 5.5% TV overscan, centered `ToyDock` `X` badge, `≡` menu badge, equal Splash card scaling, `▶` Play icon, and `tv_banner.png` layout) were resolved and visually verified prior to release.

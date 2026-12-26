@@ -834,19 +834,19 @@ namespace Schloss
             return FinishIconSprite(px, S);
         }
 
-        /// <summary>Creates a bold pure-white double-ended horizontal arrow sprite for slide block controls.</summary>
-        public static Sprite MakeSlideIconSprite()
+        /// <summary>Creates a bold pure-white double-ended arrow sprite (horizontal or vertical) for slide block controls.</summary>
+        public static Sprite MakeSlideIconSprite(bool vertical = false)
         {
             const int S = 64;
             var px = new Color[S * S];
-            Vector2 leftTip = new Vector2(10f, 32f);
-            Vector2 rightTip = new Vector2(54f, 32f);
-            Vector2 barL = new Vector2(14f, 32f);
-            Vector2 barR = new Vector2(50f, 32f);
-            Vector2 lUp = new Vector2(22f, 44f);
-            Vector2 lDn = new Vector2(22f, 20f);
-            Vector2 rUp = new Vector2(42f, 44f);
-            Vector2 rDn = new Vector2(42f, 20f);
+            Vector2 leftTip  = vertical ? new Vector2(32f, 10f) : new Vector2(10f, 32f);
+            Vector2 rightTip = vertical ? new Vector2(32f, 54f) : new Vector2(54f, 32f);
+            Vector2 barL     = vertical ? new Vector2(32f, 14f) : new Vector2(14f, 32f);
+            Vector2 barR     = vertical ? new Vector2(32f, 50f) : new Vector2(50f, 32f);
+            Vector2 lUp      = vertical ? new Vector2(44f, 22f) : new Vector2(22f, 44f);
+            Vector2 lDn      = vertical ? new Vector2(20f, 22f) : new Vector2(22f, 20f);
+            Vector2 rUp      = vertical ? new Vector2(44f, 42f) : new Vector2(42f, 44f);
+            Vector2 rDn      = vertical ? new Vector2(20f, 42f) : new Vector2(42f, 20f);
 
             for (int y = 0; y < S; y++)
             {
@@ -1160,5 +1160,31 @@ namespace Schloss
 
         public static Sprite MakeCloseIconSprite() => MakeIcon(p =>
             Mathf.Min(SdSegment(p, new Vector2(18f, 18f), new Vector2(46f, 46f)), SdSegment(p, new Vector2(18f, 46f), new Vector2(46f, 18f))), 4.2f, 1.6f);
+
+        public static Sprite MakePlayIconSprite() => MakeSolidIcon(p =>
+        {
+            // Plump rounded right-pointing play triangle using exact half-plane intersections
+            float dLeft = 19f - p.x;
+            float slope = 0.62f; // half-height shrinks from ~19.5 at x=19 to 0 at x=50.5
+            float dTop = (p.y - 32f) - slope * (50.5f - p.x);
+            float dBot = (32f - p.y) - slope * (50.5f - p.x);
+            float d = Mathf.Max(dLeft, Mathf.Max(dTop, dBot));
+            return d - 2.2f; // slightly rounded corners
+        }, 1.6f);
+
+        public static Sprite MakeOrbitIconSprite(bool clockwise) => MakeIcon(p =>
+        {
+            Vector2 c = new Vector2(32f, 32f);
+            Vector2 q = p - c;
+            float ang = Mathf.Atan2(q.y, q.x);
+            // 250-degree circular arc leaving gap at bottom-side for arrowhead
+            bool inGap = clockwise ? (ang > -1.0f && ang < 0.25f) : (ang > 2.89f || ang < -2.14f);
+            float arc = inGap ? 99f : Mathf.Abs(q.magnitude - 15.5f);
+            float tipX = clockwise ? 46f : 18f;
+            float dir = clockwise ? 1f : -1f;
+            float ah1 = SdSegment(p, new Vector2(tipX, 24f), new Vector2(tipX - dir * 8f, 31f));
+            float ah2 = SdSegment(p, new Vector2(tipX, 24f), new Vector2(tipX + dir * 2f, 35f));
+            return Mathf.Min(arc, Mathf.Min(ah1, ah2));
+        }, 3.6f, 1.5f);
     }
 }

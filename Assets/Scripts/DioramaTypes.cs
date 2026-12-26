@@ -102,6 +102,7 @@ namespace Schloss
         public bool isActive;
         public bool playerStandingOn;
         public bool highlighted;
+        public bool isVertical;
     }
 
     [Serializable]

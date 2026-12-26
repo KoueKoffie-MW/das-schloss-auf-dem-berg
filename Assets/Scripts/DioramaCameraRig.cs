@@ -127,6 +127,25 @@ namespace Schloss
             _targetAzimuth += deltaSteps * (Mathf.PI * 0.5f);
         }
 
+        public void ApplyControllerOrbit(Vector2 stick, float dt)
+        {
+            if (stick.sqrMagnitude < 0.01f) return;
+            _azVel = 0f;
+            float az = _targetAzimuth + stick.x * 2.1f * dt;
+            float pol = _targetPolar - stick.y * 1.15f * dt;
+            if (_dollhouseMode)
+            {
+                az = Mathf.Clamp(az, -0.68f, 0.68f);
+                pol = Mathf.Clamp(pol, 0.78f, 1.26f);
+            }
+            else
+            {
+                pol = Mathf.Clamp(pol, 0.50f, 1.06f);
+            }
+            _targetAzimuth = az;
+            _targetPolar = pol;
+        }
+
         public void NudgeTowardWorldPoint(Vector3 wp)
         {
             float desiredAz = Mathf.Atan2(wp.x, wp.z);
