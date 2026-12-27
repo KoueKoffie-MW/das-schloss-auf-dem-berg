@@ -1,5 +1,29 @@
 # Daily Overnight Automation Log — *Das Schloss auf dem Berg*
 
+## 2026-12-27 — Fixed #15: Polish custom 3D Pink Castle close-up trim & Starlight micro-details
+
+- **Mode:** Mode A (fixed remaining open issue `#15`).
+- **Implemented:**
+  - **Blender Castle Geometry & Clock Polish (`Tools/BlenderGen/gen_castle.py`, `castle_3d.fbx`, `castle_clock_tex.png`):**
+    - Tucked `BalconyBoxBrk` cantilever brackets flush into the deck-to-planter joint (`z = 1.472`) so zero gold hardware peeks beneath `BalconyDeck`.
+    - Replaced rectangular voussoir blocks with true tapered convex-quad beveled wedges (`_make_tapered_voussoir_wedge` with `EdgeSplit`) and flush `r_in = inner_r` on the keystone (no blunt overhang over the dark burgundy arch lip), tightened outer archivolt seams, and added a clean `PortalApronBand` stone course above the arch peak beneath `PortalCorniceCap`.
+    - Nudged both front topiary urns to `x = ±0.56, y = -1.19` clear of the flared front turret base skirts and `Step1`.
+    - Added `CastleDeepRoseAccent` (`#9B235F`) to deepen alternating stripe contrast on rear `BackGardenVoussoirs`.
+    - Boldened the royal clock bezel ring + tapered clock hands, and added dormer-to-cone `BaseCollar` and gable bargeboard trim (`GableTrimL`/`GableTrimR`).
+  - **Starlight Sky, Moon, Clock Backlight & Sunset Polish (`DioramaWorldBuilder.cs`, `DioramaGameController.cs`, `SchlossSceneBuilder.cs`):**
+    - Added `MakeStorybookMoonTex(256)` painted storybook Moon with waxing crescent twilight shading and watercolor craters on billboarded `StarlightMoon`, plus 230 varied-size stars including 4-point twinkling sparkle quads (`StarSparkle_*`) in front of the pushed-back `SkyGradientBackdrop` (`78m`).
+    - Dropped Starlight stone/scene ambient ~18% deeper (`sunInt = 0.20f`, deeper indigo trilight ambient) while boosting lantern/window glow so hearth windows and twin lanterns pop warmly.
+    - Bound `castle_clock_tex` as `_EmissionMap` on `_castleClockMats` for crisp warm night clock backlighting.
+    - Warm-lifted Sunset upper sky gradient (`#5B4288` -> `#C27494` -> `#FFBC6C`) behind dark crimson roof spires.
+    - Added `PreviewClearAmbientBubbles()` and called it in `VerifyCastleRender()` so castle verification renders have zero occluding soap bubbles.
+- **Verification & Gates:**
+  - **Independent Castle Art Critic (Round 2):** **9.15 / 10.0** average (Silhouette `9.3`, Toddler Appeal `9.5`, Materials `9.1`, Entrance/Windows `8.8`, Morning/Sunset/Starlight `9.2`, Cleanliness `9.0`, `0` severe flaws).
+  - `VerifyCastleRender`: PASS (`8` PNGs written to `Builds/`).
+  - `SetupProjectAndBuildScene`: PASS
+  - `VerifySceneRender`: PASS (`worldChildren=178, toys=(3,3,4), androidTV=true, tvBanner=320x180`)
+  - `BuildAndroidApk`: PASS (`Builds/DasSchlossAufDemBerg.apk`, `52,278,960` bytes)
+  - Published `--latest` GitHub Release `v2.2.1` attaching `DasSchlossAufDemBerg-v2.2.1.apk`.
+
 ## 2026-12-26 — Fixed #16: Add NVIDIA Shield TV Pro (Android TV), Gamepad & Shield Remote Support
 
 - **Mode:** Mode A (selected open feature issue `#16` over `priority:low` polish issue `#15`).

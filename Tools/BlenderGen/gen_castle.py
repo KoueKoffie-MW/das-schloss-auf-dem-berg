@@ -358,9 +358,10 @@ def generate_clock_texture(size=256):
     rgb = np.ones((size, size, 3), dtype=np.float32) * np.array([0.99, 0.95, 0.90], dtype=np.float32)
     # Soft warm radial vignette toward dial rim
     rgb *= (1.03 - 0.14 * np.clip(r, 0.0, 1.0))[:, :, None]
-    # Bold antique gold outer tick ring
-    c3d._draw_arc(rgb, size * 0.5, size * 0.5, size * 0.43, size * 0.43, 5.5, (0.78, 0.56, 0.18), 0.0, 2.0 * math.pi)
-    c3d._draw_arc(rgb, size * 0.5, size * 0.5, size * 0.24, size * 0.24, 2.0, (0.86, 0.68, 0.34), 0.0, 2.0 * math.pi, opacity=0.48)
+    # Bold antique gold outer tick ring + crisp plum inner bezel ring
+    c3d._draw_arc(rgb, size * 0.5, size * 0.5, size * 0.445, size * 0.445, 7.0, (0.76, 0.54, 0.16), 0.0, 2.0 * math.pi)
+    c3d._draw_arc(rgb, size * 0.5, size * 0.5, size * 0.410, size * 0.410, 2.5, (0.34, 0.10, 0.22), 0.0, 2.0 * math.pi, opacity=0.75)
+    c3d._draw_arc(rgb, size * 0.5, size * 0.5, size * 0.235, size * 0.235, 2.2, (0.84, 0.64, 0.28), 0.0, 2.0 * math.pi, opacity=0.55)
 
     # 12 unmistakable plum hour bars + bold gold jewel dot markers (legible at hero distance!)
     plum = (0.28, 0.08, 0.19)
@@ -463,37 +464,104 @@ def make_arched_panel(name, width, height, depth, loc, mat, parent=None, rot=(0,
     return c3d._finish_mesh(obj, name, mat, parent, smooth=False)
 
 
-def add_voussoir_arch_ring(name, inner_r, spring_z, block_thick, block_depth, loc, rot_z, trim_m, rose_m, gold_m, parent, blocks=9):
-    """Builds a real hollow sculpted stone voussoir arch surround (NEVER covers the door behind it!)."""
+def _make_tapered_voussoir_wedge(name, inner_r, outer_r, spring_z, ang0, ang1, depth, mat, parent, arc_segs=2):
+    """Creates a true tapered trapezoidal beveled arch wedge with clean convex quads and crisp EdgeSplit normals."""
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    hd = depth * 0.5
+
+    in_f = []
+    out_f = []
+    in_b = []
+    out_b = []
+    for k in range(arc_segs + 1):
+        a = ang0 + (ang1 - ang0) * (k / arc_segs)
+        ca, sa = math.cos(a), math.sin(a)
+        in_f.append(bm.verts.new((ca * inner_r, -hd, spring_z + sa * inner_r)))
+        out_f.append(bm.verts.new((ca * outer_r, -hd, spring_z + sa * outer_r)))
+        in_b.append(bm.verts.new((ca * inner_r, hd, spring_z + sa * inner_r)))
+        out_b.append(bm.verts.new((ca * outer_r, hd, spring_z + sa * outer_r)))
+
+    def _set_quad_uv(face):
+        for lp in face.loops:
+            co = lp.vert.co
+            lp[uv_layer].uv = (co.x * 2.0 + 0.5, co.z * 2.0)
+
+    # Clean convex quads on front, back, inner arc, outer arc, and radial sides (zero n-gon shading streaks!)
+    for k in range(arc_segs):
+        ff = bm.faces.new((in_f[k], in_f[k + 1], out_f[k + 1], out_f[k]))
+        ff.smooth = False
+        _set_quad_uv(ff)
+
+        fb = bm.faces.new((out_b[k], out_b[k + 1], in_b[k + 1], in_b[k]))
+        fb.smooth = False
+        _set_quad_uv(fb)
+
+        fi = bm.faces.new((in_b[k], in_b[k + 1], in_f[k + 1], in_f[k]))
+        fi.smooth = True
+        _set_quad_uv(fi)
+
+        fo = bm.faces.new((out_f[k], out_f[k + 1], out_b[k + 1], out_b[k]))
+        fo.smooth = True
+        _set_quad_uv(fo)
+
+    fs0 = bm.faces.new((in_b[0], in_f[0], out_f[0], out_b[0]))
+    fs0.smooth = False
+    _set_quad_uv(fs0)
+
+    fs1 = bm.faces.new((out_b[-1], out_f[-1], in_f[-1], in_b[-1]))
+    fs1.smooth = False
+    _set_quad_uv(fs1)
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    mod = obj.modifiers.new("Bevel", "BEVEL")
+    mod.width = 0.008
+    mod.segments = 2
+    mod.limit_method = "ANGLE"
+    mod.angle_limit = math.radians(32.0)
+    es = obj.modifiers.new("EdgeSplit", "EDGE_SPLIT")
+    es.split_angle = math.radians(34.0)
+    return c3d._finish_mesh(obj, name, mat, parent, smooth=False)
+
+
+def add_voussoir_arch_ring(name, inner_r, spring_z, block_thick, block_depth, loc, rot_z, trim_m, rose_m, gold_m, parent, blocks=9, key_mat=None):
+    """Builds a real hollow sculpted stone voussoir arch surround with tight tapered wedges (zero overhang)."""
     grp = c3d.make_empty(name, loc, parent=parent)
     grp.rotation_euler = Euler((0.0, 0.0, rot_z))
 
     # Vertical molded side jamb piers
     for side in (-1, 1):
         px = side * (inner_r + block_thick * 0.48)
-        c3d.make_rounded_box(f"{name}_Jamb_{side}", (block_thick, block_depth, spring_z), (px, 0, spring_z * 0.5), trim_m, parent=grp, bevel=0.018, segs=2)
+        c3d.make_rounded_box(f"{name}_Jamb_{side}", (block_thick, block_depth, spring_z), (px, 0, spring_z * 0.5), trim_m, parent=grp, bevel=0.016, segs=2)
         c3d.make_rounded_box(f"{name}_JambBase_{side}", (block_thick + 0.04, block_depth + 0.04, 0.08), (px, 0, 0.04), rose_m, parent=grp, bevel=0.014, segs=2)
 
-    # Alternating snug bevelled stone voussoir wedges forming a tight flush semicircular archway (zero dark gaps)
-    mid_r = inner_r + block_thick * 0.48
+    # Tight tapered semicircular voussoir wedges — flush inner_r so keystone NEVER overhangs dark arch lip!
+    d_ang = math.pi / blocks
+    gap = 0.0055
     for i in range(blocks):
-        ang = ((i + 0.5) / blocks) * math.pi
         is_key = (i == blocks // 2)
-        vx = math.cos(ang) * mid_r
-        vz = spring_z + math.sin(ang) * mid_r
-        bw = (math.pi * mid_r / blocks) * 1.10
-        bh = block_thick * (1.28 if is_key else 1.04)
-        bd = block_depth * (1.16 if is_key else 1.0)
-        mat = gold_m if is_key else (rose_m if i % 2 == 1 else trim_m)
-        c3d.make_rounded_box(
+        ang0 = i * d_ang + (gap * 0.7 if is_key else gap)
+        ang1 = (i + 1) * d_ang - (gap * 0.7 if is_key else gap)
+        r_in = inner_r
+        r_out = inner_r + block_thick * (1.16 if is_key else 1.00)
+        bd = block_depth * (1.10 if is_key else 1.00)
+        mat = (key_mat if key_mat is not None else gold_m) if is_key else (rose_m if i % 2 == 1 else trim_m)
+        _make_tapered_voussoir_wedge(
             f"{name}_V_{i}",
-            (bh, bd, bw),
-            (vx, 0, vz),
+            r_in,
+            r_out,
+            spring_z,
+            ang0,
+            ang1,
+            bd,
             mat,
-            parent=grp,
-            rot=(0.0, -ang, 0.0),
-            bevel=0.015,
-            segs=2,
+            grp,
+            arc_segs=3 if is_key else 2,
         )
     return grp
 
@@ -867,6 +935,7 @@ def build_castle():
 
     trim_m = c3d.make_mat("MatTex_castle_trim_tex", (1, 1, 1, 1), roughness=0.72, tex_name="castle_trim_tex.png")
     rose_m = c3d.make_mat("CastleRoseAccent", c3d.hex_rgba("#D85590"), roughness=0.56)
+    deep_rose_m = c3d.make_mat("CastleDeepRoseAccent", c3d.hex_rgba("#9B235F"), roughness=0.50)
     gold_m = c3d.make_mat("CastleGold", c3d.hex_rgba("#E8B84B"), roughness=0.28, metallic=0.82, emission_rgba=c3d.hex_rgba("#CC9428"), emission_strength=0.06)
     win_glass_m = c3d.make_mat("MatTex_castle_glass_tex", (1, 1, 1, 1), roughness=0.18, metallic=0.04, emission_rgba=c3d.hex_rgba("#FFAA38"), emission_strength=0.0, tex_name="castle_glass_tex.png")
     lantern_glow_m = c3d.make_mat("CastleWindowGlow", c3d.hex_rgba("#FFCF6E"), roughness=0.22, emission_rgba=c3d.hex_rgba("#FFA838"), emission_strength=1.05)
@@ -925,8 +994,9 @@ def build_castle():
     c3d.project_box_uv(psr, scale=0.84)
     ph = c3d.make_rounded_box("PortalHeader", (1.34, 0.26, 0.22), (0, -0.72, 1.26), stone_m, parent=root, bevel=0.045, segs=3)
     c3d.project_box_uv(ph, scale=0.84)
-    # Crisp cream cornice band capping the vestibule cleanly beneath the balcony deck
-    c3d.make_rounded_box("PortalCorniceCap", (1.38, 0.28, 0.06), (0, -0.72, 1.38), trim_m, parent=root, bevel=0.016, segs=2)
+    # Crisp cream apron band & cornice capping the vestibule cleanly above the arch peak beneath the balcony deck
+    c3d.make_rounded_box("PortalApronBand", (1.34, 0.265, 0.115), (0, -0.722, 1.305), trim_m, parent=root, bevel=0.018, segs=2)
+    c3d.make_rounded_box("PortalCorniceCap", (1.38, 0.285, 0.06), (0, -0.72, 1.38), trim_m, parent=root, bevel=0.016, segs=2)
 
     make_arched_panel("PortalGoldenDoor", 0.80, 1.00, 0.08, (0, -0.74, 0.09), door_m, parent=root)
 
@@ -954,7 +1024,7 @@ def build_castle():
         ang = (si / 5.0) * math.pi * 2.0 + math.pi * 0.5
         c3d.make_cone(f"DoorStarPt_{si}", 0.022, 0.006, 0.068, (math.cos(ang) * 0.044, 0, math.sin(ang) * 0.044), gold_m, parent=star_grp, rot=(0, math.pi * 0.5 - ang, 0), verts=20)
 
-    add_voussoir_arch_ring("PortalVoussoirs", 0.38, 0.60, 0.145, 0.18, (0, -0.82, 0.09), 0.0, trim_m, rose_m, gold_m, root, blocks=13)
+    add_voussoir_arch_ring("PortalVoussoirs", 0.38, 0.60, 0.145, 0.18, (0, -0.82, 0.09), 0.0, trim_m, rose_m, gold_m, root, blocks=13, key_mat=trim_m)
 
     # Distinct rose-marble engaged columns standing solidly against the portico jambs
     for side in (-1, 1):
@@ -964,9 +1034,9 @@ def build_castle():
         c3d.make_torus(f"PortalColCap_{side}", 0.088, 0.026, (cx, -0.86, 0.94), gold_m, parent=root, maj_seg=16, min_seg=8)
         c3d.make_sphere(f"PortalFinial_{side}", 0.056, (cx, -0.86, 1.02), gold_m, parent=root, segments=12, rings=10)
 
-    # Refined delicate royal keystone lowered cleanly with ~0.11m pink stone reveal beneath PortalCorniceCap
-    c3d.make_rounded_box("PortalCrestBase", (0.095, 0.046, 0.088), (0, -0.895, 1.155), gold_m, parent=root, bevel=0.020, segs=2)
-    c3d.make_sphere("PortalCrestGem", 0.024, (0, -0.920, 1.155), petal_a_m, parent=root, segments=10, rings=8, scale=(1.0, 0.55, 1.0))
+    # Refined delicate royal crest medallion mounted cleanly proud of the tapered keystone front face
+    c3d.make_rounded_box("PortalCrestBase", (0.082, 0.026, 0.082), (0, -0.922, 1.158), gold_m, parent=root, bevel=0.012, segs=2)
+    c3d.make_sphere("PortalCrestGem", 0.024, (0, -0.938, 1.158), petal_a_m, parent=root, segments=10, rings=8, scale=(1.0, 0.55, 1.0))
 
     # Twin cohesive fairy wall lanterns anchored solidly into the rose-marble columns
     add_wall_lantern("Lantern_L", (-0.54, -0.96, 0.68), gold_m, lantern_glow_m, root)
@@ -981,8 +1051,9 @@ def build_castle():
     c3d.make_rounded_box("BalconyRailBot", (0.96, 0.044, 0.030), (0, -0.95, 1.52), gold_m, parent=root, bevel=0.008, segs=2)
     for px in (-0.44, -0.32, -0.20, 0.20, 0.32, 0.44):
         c3d.make_cylinder(f"BalconyPost_{px:.2f}", 0.019, 0.11, (px, -0.95, 1.565), gold_m, parent=root, verts=10)
+    # Tuck flowerbox cantilever brackets flush into the deck-to-planter seam so zero gold peeks under BalconyDeck
     for sbx in (-0.23, 0.23):
-        c3d.make_rounded_box(f"BalconyBoxBrk_{sbx:.2f}", (0.036, 0.11, 0.042), (sbx, -0.99, 1.415), gold_m, parent=root, bevel=0.008, segs=2)
+        c3d.make_rounded_box(f"BalconyBoxBrk_{sbx:.2f}", (0.036, 0.085, 0.028), (sbx, -0.965, 1.472), gold_m, parent=root, bevel=0.006, segs=2)
     add_planter_box("BalconyPlanter", (0, -1.03, 1.465), 0.60, trim_m, gold_m, soil_m, leaf_m, petal_a_m, petal_b_m, gold_m, root)
 
     # Tall graceful French balcony window cleanly visible above flowers & clear below dentil cornice!
@@ -1003,7 +1074,7 @@ def build_castle():
                         True, leaf_m, petal_a_m, petal_b_m, soil_m)
     # Secret Rose Garden arched garden window alcove + bold contrasting voussoirs + grounded two-tone stoop
     add_recessed_window("BackGardenWindow", (0, 0.66, 0.34), math.pi, 0.44, 0.68, win_frame_m, rose_m, win_glass_m, gold_m, root)
-    add_voussoir_arch_ring("BackGardenVoussoirs", 0.26, 0.56, 0.12, 0.16, (0, 0.72, 0.18), math.pi, trim_m, rose_m, gold_m, root, blocks=11)
+    add_voussoir_arch_ring("BackGardenVoussoirs", 0.26, 0.56, 0.12, 0.16, (0, 0.72, 0.18), math.pi, trim_m, deep_rose_m, gold_m, root, blocks=11)
     c3d.make_rounded_box("BackStepRiser", (0.92, 0.36, 0.055), (0, 0.87, 0.028), rose_m, parent=root, bevel=0.016, segs=2)
     c3d.make_rounded_box("BackStepGold", (0.88, 0.32, 0.016), (0, 0.85, 0.052), gold_m, parent=root, bevel=0.005, segs=1)
     c3d.make_rounded_box("BackStep", (0.86, 0.31, 0.060), (0, 0.85, 0.075), trim_m, parent=root, bevel=0.018, segs=2)
@@ -1058,12 +1129,13 @@ def build_castle():
     ]:
         add_recessed_window(f"SpireWin_{dname}", (wx, wy, 2.68), wrot, 0.20, 0.33, win_frame_m, rose_m, win_glass_m, gold_m, root, embed_depth=0.26, compact=True)
 
-    # Crisp high-contrast Royal Clock Medallion (12 painted plum-gold hour indices + backlit ivory!)
-    c3d.make_cylinder("RoseClockRim", 0.152, 0.065, (0, -0.52, 3.31), gold_m, parent=root, verts=24, rot=(math.pi * 0.5, 0, 0))
-    clock_face = c3d.make_cylinder("RoseClockFace", 0.118, 0.075, (0, -0.525, 3.31), clock_face_m, parent=root, verts=24, rot=(math.pi * 0.5, 0, 0))
-    c3d.project_front_uv(clock_face, (-0.118, 0.118), (-0.118, 0.118))
-    c3d.make_rounded_box("ClockHandH", (0.026, 0.026, 0.074), (0, -0.570, 3.342), clock_hand_m, parent=root, bevel=0.004, segs=1)
-    c3d.make_rounded_box("ClockHandM", (0.070, 0.026, 0.024), (0.028, -0.570, 3.31), clock_hand_m, parent=root, bevel=0.004, segs=1)
+    # Crisp high-contrast Royal Clock Medallion (bold double bezel, 12 plum-gold indices, tapered hands!)
+    c3d.make_cylinder("RoseClockRim", 0.158, 0.068, (0, -0.52, 3.31), gold_m, parent=root, verts=28, rot=(math.pi * 0.5, 0, 0))
+    c3d.make_torus("RoseClockBezel", 0.146, 0.014, (0, -0.556, 3.31), gold_m, parent=root, rot=(math.pi * 0.5, 0, 0), maj_seg=28, min_seg=8)
+    clock_face = c3d.make_cylinder("RoseClockFace", 0.122, 0.075, (0, -0.525, 3.31), clock_face_m, parent=root, verts=28, rot=(math.pi * 0.5, 0, 0))
+    c3d.project_front_uv(clock_face, (-0.122, 0.122), (-0.122, 0.122))
+    c3d.make_cone("ClockHandH", 0.015, 0.004, 0.072, (0, -0.570, 3.344), clock_hand_m, parent=root, verts=10, scale=(1.0, 0.65, 1.0))
+    c3d.make_cone("ClockHandM", 0.013, 0.003, 0.088, (0.042, -0.570, 3.31), clock_hand_m, parent=root, verts=10, rot=(0, math.pi * 0.5, 0), scale=(1.0, 0.65, 1.0))
     c3d.make_sphere("RoseClockPin", 0.025, (0, -0.578, 3.31), gold_m, parent=root, segments=10, rings=8)
 
     # Graceful flared central shingled spire roof with crisp shingles up to ornate gold cap
@@ -1106,6 +1178,10 @@ def build_castle():
         c3d._finish_mesh(r_obj, f"{d_name}_RoofPrism", roof_m, parent=dorm, smooth=False)
         c3d.make_cylinder(f"{d_name}_Ridge", 0.022, 0.47, (0, 0.135, 0.34), gold_m, parent=dorm, verts=10, rot=(math.pi * 0.5, 0, 0))
         c3d.make_sphere(f"{d_name}_Finial", 0.032, (0, -0.095, 0.36), gold_m, parent=dorm, segments=10, rings=8)
+        # Dormer-to-cone collar trim & gable bargeboard framing
+        c3d.make_rounded_box(f"{d_name}_BaseCollar", (0.31, 0.32, 0.036), (0, 0.11, -0.088), trim_m, parent=dorm, bevel=0.010, segs=2)
+        c3d.make_rounded_box(f"{d_name}_GableTrimL", (0.024, 0.045, 0.25), (-0.10, -0.086, 0.255), trim_m, parent=dorm, rot=(0, 0.866, 0), bevel=0.006, segs=2)
+        c3d.make_rounded_box(f"{d_name}_GableTrimR", (0.024, 0.045, 0.25), (0.10, -0.086, 0.255), trim_m, parent=dorm, rot=(0, -0.866, 0), bevel=0.006, segs=2)
         add_recessed_window(f"{d_name}_Win", (0, -0.06, -0.02), 0.0, 0.14, 0.19, win_frame_m, rose_m, win_glass_m, gold_m, dorm, embed_depth=0.14)
 
     # Grand Royal Crown Finial + Main Waving Swallowtail Pennant
@@ -1121,8 +1197,8 @@ def build_castle():
     leaf_dark_m = c3d.make_mat("CastleFoliageDark", c3d.hex_rgba("#3A8A42"), roughness=0.68)
     leaf_sun_m = c3d.make_mat("CastleFoliageSun", c3d.hex_rgba("#72C864"), roughness=0.62)
     for side in (-1, 1):
-        ux = side * 0.64
-        uy = -1.07
+        ux = side * 0.56
+        uy = -1.19
         c3d.make_cylinder(f"UrnFoot_{side}", 0.095, 0.026, (ux, uy, 0.013), gold_m, parent=root, verts=16)
         c3d.make_cone(f"UrnPot_{side}", 0.082, 0.118, 0.135, (ux, uy, 0.084), trim_m, parent=root, verts=16)
         c3d.make_torus(f"UrnRim_{side}", 0.118, 0.022, (ux, uy, 0.150), gold_m, parent=root, maj_seg=16, min_seg=8)

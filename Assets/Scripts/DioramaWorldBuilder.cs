@@ -182,6 +182,83 @@ namespace Schloss
             return tex;
         }
 
+        public static Texture2D MakeStorybookMoonTex(int size = 256)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            float half = (size - 1) * 0.5f;
+
+            // Cozy storybook craters (nx, ny in [-1, 1], radius, depth)
+            var craters = new (float cx, float cy, float rad, float strength)[]
+            {
+                (-0.28f,  0.26f, 0.16f, 0.34f),
+                ( 0.14f,  0.34f, 0.11f, 0.28f),
+                (-0.42f, -0.10f, 0.13f, 0.30f),
+                (-0.08f, -0.05f, 0.20f, 0.26f),
+                ( 0.26f, -0.22f, 0.14f, 0.32f),
+                (-0.22f, -0.42f, 0.10f, 0.26f),
+                ( 0.06f, -0.48f, 0.08f, 0.24f),
+                ( 0.36f,  0.10f, 0.09f, 0.25f),
+                (-0.04f,  0.52f, 0.07f, 0.22f),
+            };
+
+            Color litWarm = Palette.Hex("#FFF7D4");
+            Color litGold = Palette.Hex("#FFE49C");
+            Color cresShade = Palette.Hex("#9A82BC");
+            Color craterCol = Palette.Hex("#C99E62");
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float edgeAlpha = Mathf.Clamp01((0.97f - r) / 0.04f);
+                    if (edgeAlpha <= 0f)
+                    {
+                        tex.SetPixel(x, y, new Color(1f, 0.96f, 0.82f, 0f));
+                        continue;
+                    }
+
+                    // Gentle spherical limb warmth + waxing crescent twilight shadow on upper-right
+                    float limb = Mathf.Clamp01(1f - r * r * 0.28f);
+                    Color baseCol = Color.Lerp(litGold, litWarm, limb);
+                    float cresDist = Mathf.Sqrt((dx - 0.36f) * (dx - 0.36f) + (dy - 0.18f) * (dy - 0.18f));
+                    float cresShadow = Mathf.SmoothStep(0.95f, 0.32f, cresDist) * 0.52f;
+                    // Keep a delicate bright crescent rim along the outer right edge
+                    float rim = Mathf.SmoothStep(0.76f, 0.95f, r) * 0.16f;
+                    baseCol = Color.Lerp(baseCol, cresShade, cresShadow);
+
+                    // Storybook painted craters with soft dark basin and bright bottom-left rim
+                    float craterShade = 0f;
+                    float craterHighlight = 0f;
+                    for (int ci = 0; ci < craters.Length; ci++)
+                    {
+                        var cr = craters[ci];
+                        float cdx = (dx - cr.cx) / cr.rad;
+                        float cdy = (dy - cr.cy) / cr.rad;
+                        float cd = Mathf.Sqrt(cdx * cdx + cdy * cdy);
+                        if (cd < 1.15f)
+                        {
+                            float basin = Mathf.SmoothStep(1.0f, 0.30f, cd);
+                            craterShade = Mathf.Max(craterShade, basin * cr.strength);
+                            float rimHit = Mathf.Exp(-Mathf.Pow((cd - 0.92f) / 0.16f, 2f)) * Mathf.Clamp01((-cdx - cdy) * 0.7f + 0.3f);
+                            craterHighlight = Mathf.Max(craterHighlight, rimHit * 0.18f);
+                        }
+                    }
+
+                    baseCol = Color.Lerp(baseCol, craterCol, craterShade);
+                    baseCol += new Color(1f, 0.97f, 0.86f, 0f) * (craterHighlight + rim);
+                    baseCol.a = edgeAlpha;
+                    tex.SetPixel(x, y, baseCol);
+                }
+            }
+            tex.Apply();
+            return tex;
+        }
+
         public static Texture2D MakeMoonGlowTex(int size)
         {
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
@@ -242,33 +319,62 @@ namespace Schloss
             Func<Texture2D, Color, float, List<Material>, Material> cloneTransparentUnlit,
             Action<UnityEngine.Object> safeDestroy,
             List<Renderer> starRends,
+            List<Material> starMats,
+            List<Color> starBaseColors,
+            List<Transform> starQuads,
             out Light moonRimLight,
             out Light moonRimLeftLight,
             out GameObject moonGo,
             out GameObject moonHaloGo,
-            out Texture2D moonGlowTex)
+            out Texture2D moonGlowTex,
+            out Texture2D moonFaceTex,
+            out Texture2D starSparkleTex)
         {
-            var starMat = cloneTransparentUnlit(null, Palette.Hex("#FFF3C4"), 0f, sharedMaterials);
-            for (int i = 0; i < 120; i++)
+            starSparkleTex = Palette.MakeParticleStarTexture(64);
+            var tierCols = new[]
             {
-                var st = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                st.name = "Star_" + i;
+                Palette.Hex("#FFF6C8"),
+                Palette.Hex("#FFE48A"),
+                Palette.Hex("#D4E6FF"),
+                Palette.Hex("#FFF9DE"),
+                Palette.Hex("#FFE89E"),
+            };
+            for (int m = 0; m < tierCols.Length; m++)
+            {
+                Texture2D sTex = m >= 3 ? starSparkleTex : null;
+                var sm = cloneTransparentUnlit(sTex, tierCols[m], 0f, sharedMaterials);
+                starMats.Add(sm);
+                starBaseColors.Add(tierCols[m]);
+            }
+
+            var prevState = UnityEngine.Random.state;
+            UnityEngine.Random.InitState(4207);
+            for (int i = 0; i < 230; i++)
+            {
+                bool isSparkle = i % 4 == 0;
+                var st = GameObject.CreatePrimitive(isSparkle ? PrimitiveType.Quad : PrimitiveType.Sphere);
+                st.name = isSparkle ? ("StarSparkle_" + i) : ("Star_" + i);
                 safeDestroy(st.GetComponent<Collider>());
                 st.transform.SetParent(starRoot, false);
-                float r = 28f + UnityEngine.Random.Range(0f, 16f);
+                float r = UnityEngine.Random.Range(25f, 37f);
                 float theta = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-                float yDir = UnityEngine.Random.Range(-0.55f, 0.65f);
+                float yDir = i < 160 ? UnityEngine.Random.Range(-0.35f, 0.72f) : UnityEngine.Random.Range(-0.72f, -0.25f);
                 float horiz = Mathf.Sqrt(Mathf.Max(0.05f, 1f - yDir * yDir));
                 st.transform.position = new Vector3(
                     Mathf.Cos(theta) * horiz * r,
                     yDir * r + 2.0f,
                     Mathf.Sin(theta) * horiz * r
                 );
-                st.transform.localScale = Vector3.one * UnityEngine.Random.Range(0.11f, 0.44f);
+                float sc = isSparkle
+                    ? UnityEngine.Random.Range(0.36f, 0.80f)
+                    : (i % 7 == 0 ? UnityEngine.Random.Range(0.24f, 0.36f) : UnityEngine.Random.Range(0.09f, 0.21f));
+                st.transform.localScale = Vector3.one * sc;
                 var rend = st.GetComponent<Renderer>();
-                rend.sharedMaterial = starMat;
+                rend.sharedMaterial = isSparkle ? starMats[3 + (i % 2)] : starMats[i % 3];
                 starRends.Add(rend);
+                if (isSparkle) starQuads.Add(st.transform);
             }
+            UnityEngine.Random.state = prevState;
 
             // Cool pale-blue back-edge moonlight rim lights separating dark roofs WITHOUT washing out the front!
             var rimGo = new GameObject("MoonRimLight");
@@ -291,14 +397,15 @@ namespace Schloss
             moonRimLeftLight.shadows = LightShadows.None;
             moonRimLeftLight.enabled = false;
 
-            // Cozy storybook glowing Moon with smooth radial-gradient halo quad (NO hard bullseye ring!)
-            moonGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            // Cozy storybook glowing Moon with painted crater/crescent disc + smooth radial halo
+            moonFaceTex = MakeStorybookMoonTex(256);
+            moonGo = GameObject.CreatePrimitive(PrimitiveType.Quad);
             moonGo.name = "StarlightMoon";
             safeDestroy(moonGo.GetComponent<Collider>());
             moonGo.transform.SetParent(starRoot, false);
             moonGo.transform.position = new Vector3(-16.5f, 4.8f, -19.5f);
-            moonGo.transform.localScale = Vector3.one * 2.9f;
-            moonGo.GetComponent<Renderer>().sharedMaterial = cloneTransparentUnlit(null, Palette.Hex("#FFF3C2"), 0.98f, sharedMaterials);
+            moonGo.transform.localScale = Vector3.one * 3.15f;
+            moonGo.GetComponent<Renderer>().sharedMaterial = cloneTransparentUnlit(moonFaceTex, Palette.PureWhite, 1f, sharedMaterials);
 
             moonGlowTex = MakeMoonGlowTex(128);
             moonHaloGo = GameObject.CreatePrimitive(PrimitiveType.Quad);

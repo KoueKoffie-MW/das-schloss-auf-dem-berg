@@ -118,6 +118,8 @@ namespace Schloss
         private GameObject _moonGo;
         private GameObject _moonHaloGo;
         private Texture2D _moonGlowTex;
+        private Texture2D _moonFaceTex;
+        private Texture2D _starSparkleTex;
         private GameObject _skyBackdrop;
         private Renderer _skyBackdropRend;
         private Material _skyMorningMat;
@@ -132,6 +134,10 @@ namespace Schloss
         private readonly List<Material> _waterfallRunMats = new List<Material>();
         private readonly List<CloudRt> _clouds = new List<CloudRt>();
         private readonly List<Renderer> _starRends = new List<Renderer>();
+        private readonly List<Material> _starMats = new List<Material>();
+        private readonly List<Color> _starBaseColors = new List<Color>();
+        private readonly List<Transform> _starQuads = new List<Transform>();
+        private float _lastStarAlpha;
 
         private Transform _tapRing;
         private Renderer _tapRingRend;
@@ -338,8 +344,8 @@ namespace Schloss
 
             // Rich 3-stop gradient sky backdrops for vivid figure-ground separation in Morning, Sunset & Starlight!
             _skyMorningTex   = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#5BB4F0"), Palette.Hex("#9AD4FA"), Palette.Hex("#E3F4FF"));
-            _skySunsetTex    = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#2B2F70"), Palette.Hex("#A86488"), Palette.Hex("#FFBA6A"));
-            _skyStarlightTex = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#1D2158"), Palette.Hex("#383F8C"), Palette.Hex("#6462A8"));
+            _skySunsetTex    = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#5B4288"), Palette.Hex("#C27494"), Palette.Hex("#FFBC6C"));
+            _skyStarlightTex = DioramaWorldBuilder.MakeSkyGradientTex(Palette.Hex("#1A1E4E"), Palette.Hex("#30387E"), Palette.Hex("#5B589E"));
             _skyMorningMat   = CloneTransparentUnlit(_skyMorningTex, Palette.PureWhite, 1f, _sharedMaterials);
             _skySunsetMat    = CloneTransparentUnlit(_skySunsetTex, Palette.PureWhite, 1f, _sharedMaterials);
             _skyStarlightMat = CloneTransparentUnlit(_skyStarlightTex, Palette.PureWhite, 1f, _sharedMaterials);
@@ -347,7 +353,7 @@ namespace Schloss
             _skyBackdrop.name = "SkyGradientBackdrop";
             SafeDestroy(_skyBackdrop.GetComponent<Collider>());
             _skyBackdrop.transform.SetParent(_islandRoot, false);
-            _skyBackdrop.transform.localScale = new Vector3(140f, 90f, 1f);
+            _skyBackdrop.transform.localScale = new Vector3(180f, 115f, 1f);
             _skyBackdropRend = _skyBackdrop.GetComponent<Renderer>();
             _skyBackdropRend.sharedMaterial = _skyMorningMat;
             PositionSkyBackdrop();
@@ -515,11 +521,16 @@ namespace Schloss
                 CloneTransparentUnlit,
                 SafeDestroy,
                 _starRends,
+                _starMats,
+                _starBaseColors,
+                _starQuads,
                 out _moonRimLight,
                 out _moonRimLeftLight,
                 out _moonGo,
                 out _moonHaloGo,
-                out _moonGlowTex);
+                out _moonGlowTex,
+                out _moonFaceTex,
+                out _starSparkleTex);
         }
 
         private GameObject LoadModelPrefab(string name)
@@ -1263,6 +1274,17 @@ namespace Schloss
             UpdateCharacters(0f);
         }
 
+        public void PreviewClearAmbientBubbles()
+        {
+            if (_fxRoot != null)
+            {
+                for (int i = _fxRoot.childCount - 1; i >= 0; i--)
+                    if (_fxRoot.GetChild(i).name == "Bubble")
+                        SafeDestroy(_fxRoot.GetChild(i).gameObject);
+            }
+            _particles?.ClearBubbles();
+        }
+
         public void PreviewSpawnParticleShowcase()
         {
             if (_particles == null) _particles = new DioramaParticles(SafeDestroy);
@@ -1536,14 +1558,19 @@ namespace Schloss
         public void PositionSkyBackdrop()
         {
             if (_skyBackdrop == null || _mainCam == null) return;
-            _skyBackdrop.transform.position = _mainCam.transform.position + _mainCam.transform.forward * 62f;
+            _skyBackdrop.transform.position = _mainCam.transform.position + _mainCam.transform.forward * 78f;
             _skyBackdrop.transform.rotation = _mainCam.transform.rotation;
-            if (_moonHaloGo != null)
+            for (int i = 0; i < _starQuads.Count; i++)
+            {
+                if (_starQuads[i] != null)
+                    _starQuads[i].rotation = _mainCam.transform.rotation;
+            }
+            if (_moonGo != null)
+                _moonGo.transform.rotation = _mainCam.transform.rotation;
+            if (_moonHaloGo != null && _moonGo != null)
             {
                 _moonHaloGo.transform.rotation = _mainCam.transform.rotation;
-                // Keep soft halo cleanly right behind the moon sphere from camera view
-                Vector3 toCam = (_mainCam.transform.position - _moonGo.transform.position).normalized;
-                _moonHaloGo.transform.position = _moonGo.transform.position - toCam * 0.5f;
+                _moonHaloGo.transform.position = _moonGo.transform.position + _mainCam.transform.forward * 0.45f;
             }
         }
 
@@ -1572,10 +1599,10 @@ namespace Schloss
             else
             {
                 // Deeper cool-indigo Starlight shadows so glowing amber windows & lanterns become the focal magic!
-                sky = Palette.Hex("#201D52"); fog = Palette.Hex("#292462");
-                sunCol = Palette.Hex("#8A9CE8"); sunInt = 0.26f;
-                hemiSky = Palette.Hex("#2E346E"); hemiEq = Palette.Hex("#201E4A"); hemiGround = Palette.Hex("#141030");
-                wandInt = 0.55f; lanternInt = 0.44f; starAlpha = 1.0f;
+                sky = Palette.Hex("#1A1E4E"); fog = Palette.Hex("#24245C");
+                sunCol = Palette.Hex("#8296E6"); sunInt = 0.20f;
+                hemiSky = Palette.Hex("#242958"); hemiEq = Palette.Hex("#18163B"); hemiGround = Palette.Hex("#0F0C26");
+                wandInt = 0.55f; lanternInt = 0.46f; starAlpha = 1.0f;
                 if (_sunLight != null) _sunLight.transform.rotation = Quaternion.Euler(44f, -42f, 0f);
             }
 
@@ -1604,11 +1631,11 @@ namespace Schloss
             if (_wandLight != null) _wandLight.intensity = wandInt;
             foreach (var l in _lanternLights) if (l != null) l.intensity = lanternInt;
 
-            float clInt = _timeOfDay == TimeOfDay.Morning ? 0.08f : (_timeOfDay == TimeOfDay.Sunset ? 0.38f : 0.78f);
+            float clInt = _timeOfDay == TimeOfDay.Morning ? 0.08f : (_timeOfDay == TimeOfDay.Sunset ? 0.38f : 0.96f);
             foreach (var l in _castleLanternLights) if (l != null) l.intensity = clInt;
 
             if (_castlePortalLight != null)
-                _castlePortalLight.intensity = _timeOfDay == TimeOfDay.Morning ? 0.12f : (_timeOfDay == TimeOfDay.Sunset ? 0.22f : 0.25f);
+                _castlePortalLight.intensity = _timeOfDay == TimeOfDay.Morning ? 0.12f : (_timeOfDay == TimeOfDay.Sunset ? 0.22f : 0.32f);
             if (_castleSpireLight != null)
                 _castleSpireLight.intensity = _timeOfDay == TimeOfDay.Morning ? 0.08f : (_timeOfDay == TimeOfDay.Sunset ? 0.18f : 0.22f);
             if (_moonRimLight != null)
@@ -1618,7 +1645,7 @@ namespace Schloss
 
             // Windows: daytime blue diamond-leaded glass -> cozy glowing radial hearth amber at Sunset/Starlight!
             bool isGlassEmissive = _timeOfDay != TimeOfDay.Morning;
-            float winEmMul = _timeOfDay == TimeOfDay.Morning ? 0f : (_timeOfDay == TimeOfDay.Sunset ? 0.58f : 2.25f);
+            float winEmMul = _timeOfDay == TimeOfDay.Morning ? 0f : (_timeOfDay == TimeOfDay.Sunset ? 0.58f : 2.48f);
             Texture2D dayGlassTex = LoadModelTex("castle_glass_tex");
             Texture2D nightGlassTex = LoadModelTex("castle_glass_night_tex");
             Color winEmCol = _timeOfDay == TimeOfDay.Sunset ? Palette.Hex("#FF962E") : Palette.Hex("#FFA230");
@@ -1687,11 +1714,13 @@ namespace Schloss
                     m.DisableKeyword("_EMISSION");
                 }
             }
-            float clockEmMul = _timeOfDay == TimeOfDay.Starlight ? 1.15f : (_timeOfDay == TimeOfDay.Sunset ? 0.30f : 0.02f);
+            Texture2D clockTex = LoadModelTex("castle_clock_tex");
+            float clockEmMul = _timeOfDay == TimeOfDay.Starlight ? 0.92f : (_timeOfDay == TimeOfDay.Sunset ? 0.28f : 0.02f);
             foreach (var m in _castleClockMats)
             {
                 if (m == null) continue;
                 m.EnableKeyword("_EMISSION");
+                if (clockTex != null && m.HasProperty("_EmissionMap")) m.SetTexture("_EmissionMap", clockTex);
                 if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Palette.Hex("#FFE6A8") * clockEmMul);
             }
             if (_skyBackdropRend != null)
@@ -1780,15 +1809,14 @@ namespace Schloss
             bool showMoon = _timeOfDay == TimeOfDay.Starlight;
             if (_moonGo != null) _moonGo.SetActive(showMoon);
             if (_moonHaloGo != null) _moonHaloGo.SetActive(showMoon);
-            if (_starRends.Count > 0 && _starRends[0] != null)
+            _lastStarAlpha = starAlpha;
+            for (int i = 0; i < _starMats.Count; i++)
             {
-                var mat = _starRends[0].sharedMaterial;
-                if (mat != null)
-                {
-                    Color c = Palette.StarTint;
-                    c.a = starAlpha;
-                    if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
-                }
+                var mat = _starMats[i];
+                if (mat == null) continue;
+                Color c = i < _starBaseColors.Count ? _starBaseColors[i] : Palette.StarTint;
+                c.a = starAlpha;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
             }
 
             if (burst && _data != null)
@@ -2543,6 +2571,18 @@ namespace Schloss
             UpdateWaterAndWaterfalls(dt, tNow);
 
             PositionSkyBackdrop();
+            if (_lastStarAlpha > 0.01f)
+            {
+                for (int i = 0; i < _starMats.Count; i++)
+                {
+                    var mat = _starMats[i];
+                    if (mat == null) continue;
+                    Color c = i < _starBaseColors.Count ? _starBaseColors[i] : Palette.StarTint;
+                    float twinkle = 0.72f + 0.28f * Mathf.Sin(tNow * (1.8f + i * 0.55f) + i * 1.4f);
+                    c.a = _lastStarAlpha * twinkle;
+                    if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", c);
+                }
+            }
             foreach (var c in _clouds)
             {
                 c.angle += dt * c.speed;
@@ -2850,6 +2890,8 @@ namespace Schloss
             SafeDestroy(_skySunsetTex);
             SafeDestroy(_skyStarlightTex);
             SafeDestroy(_moonGlowTex);
+            SafeDestroy(_moonFaceTex);
+            SafeDestroy(_starSparkleTex);
             SafeDestroy(_waterBaseTex);
             SafeDestroy(_waterShimmerTex);
             SafeDestroy(_waterfallCascadeTex);

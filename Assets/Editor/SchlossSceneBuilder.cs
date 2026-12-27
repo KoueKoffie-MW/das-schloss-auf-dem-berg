@@ -885,6 +885,7 @@ namespace Schloss.Editor
             {
                 ctrl.PreviewSetHero(HeroId.Ansunet);
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.CastleTower, OutfitId.crown_gown);
+                ctrl.PreviewClearAmbientBubbles();
                 ctrl.PreviewFaceCharactersFront();
 
                 // Verify CastleGate HitProxy collider is present
