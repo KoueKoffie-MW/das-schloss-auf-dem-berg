@@ -1,5 +1,18 @@
 # Daily Overnight Automation Log — *Das Schloss auf dem Berg*
 
+## 2026-12-28 — Mode B Critical Review & Issue Triage (#17–#21)
+
+- **Mode:** Mode B (0 open GitHub issues at start -> ran `VerifySceneRender` + full visual/code audit, no code changes).
+- **Render & Audit Scope:**
+  - Ran `Schloss.Editor.SchlossSceneBuilder.VerifySceneRender` (`Logs/daily-review-render.log`, exit code `0`) and inspected all 15 freshly rendered `Builds/verify_*.png` screenshots (3 islands, 4 hero/companion close-ups, 5 HUD/TV/Splash/Celebration screens, 3 Castle Dollhouse rooms).
+  - Audited `Assets/Scripts/*.cs`, `Assets/Editor/*.cs`, `Assets/Plugins/Android/SchlossTvActivity.java`, `Assets/Resources/Shaders/SchlossWaterfall.shader`, and `Tools/BlenderGen/*.py`.
+- **Filed GitHub Issues:**
+  - **#17 (`priority:high`):** Fix `SkyGradientBackdrop` parenting leak into 3D Dollhouse (`InitSharedAssets()` runs before `InitRoots()`, leaving `SkyGradientBackdrop` unparented at scene root and creating a diagonal sky-quad seam across Salon/Tea/Bedroom) + polish Dollhouse wall corner seams, furniture collision, and billboard bursts.
+  - **#18 (`priority:medium`):** Fix `MoveHeroDirect()` stuck walk-animation on blocked edges, tap-arrival elevation/`PluckPatch` parity, Island 3 camera `maxDist` snap (`24.0f` vs `23.0f` clamp), and per-particle `Material` allocation in `DioramaParticles`.
+  - **#19 (`priority:high`):** Remove `FluffWhite` (`#FFF9FC`) fur parts (`Muzzle`, `TailPuffC`/`TailPuffU`, `PawFL..PawBR`) on 3D Hobbi in `Tools/BlenderGen/gen_characters.py` so Hobbi is strictly 2-color pink & sky-blue, plus fix Owley's clipped right wing in `hero_card_mathilda.png`.
+  - **#20 (`priority:high`):** Fix Crown Finale double-modal overlap (`_dressBanner` under `_celebrationModal`) and silently dropped `"celebrate"` voice (`PlayVoice("dress_found", true)` blocks `"celebrate"`), add `_dressBanner` tap-dismiss/blocking, and round-frame Celebration/Splash hero portraits.
+  - **#21 (`priority:medium`):** Fix per-frame `SetTvAndControllerState()` -> `RebuildFocusOrder()` 60Hz churn, World vs Dollhouse `B`/`X` badge/input mismatch, `ParentModal` close icon & sticky `_resetArmed` state, and Island 3 `ToyDock` pink-vs-pink color collision.
+
 ## 2026-12-27 — Fixed #15: Polish custom 3D Pink Castle close-up trim & Starlight micro-details
 
 - **Mode:** Mode A (fixed remaining open issue `#15`).
