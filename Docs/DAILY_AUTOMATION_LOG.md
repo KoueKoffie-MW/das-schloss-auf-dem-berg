@@ -1,5 +1,22 @@
 # Daily Overnight Automation Log — *Das Schloss auf dem Berg*
 
+## 2026-12-29 — Progress on #17 (Blocked at Critic Gate after 3 Polish Rounds; Reverted Cleanly)
+
+- **Mode:** Mode A (selected oldest `priority:high` open issue `#17`).
+- **Implemented & Verified Locally (Before Critic Cap Revert):**
+  - Parented `_skyBackdrop` under `_islandRoot` in `DioramaGameController.InitRoots()` (removing the diagonal sky-quad leak across all 3 Dollhouse rooms) and verified `SkyGradientBackdrop` is inactive while Dollhouse is open and restored on close.
+  - Butt-jointed Dollhouse `backWall`, `leftWall`, wainscoting, chair rails, and gold cornice caps with zero corner overlap or trim shadow-acne, added recessed window sills/curtains, per-room wall art + sconce lighting, and flush plinth framing.
+  - Added box/circle furniture collision footprints (`ResolveWalkPos`) for Salon, Tea, and Bedroom (including companion collision avoidance and bed climb-on/step-off) and verified `TeaTable` and `Bed` collision blocks in `VerifySceneRender`.
+  - Replaced Dollhouse sphere burst primitives with shared `DioramaParticles` fairytale billboard hearts/sparkles/petals and removed the muddy outer halo in `Palette.MakeParticleHeartTexture`.
+- **Visual Critic Gate (Max 3 Polish Rounds Reached -> Reverted Cleanly):**
+  - `VerifySceneRender`: PASS (`Logs/verify-issue17-r7.log`, `worldChildren=178`).
+  - Independent Visual Critic progression across 3 polish rounds:
+    - Initial (`76d08ad2`): `6.5 / 5.5 / 6.0 / 5.0 / 6.5` (FAIL)
+    - Polish Round 1 (`c4cbafd0`): `7.0 / 6.5 / 6.8 / 6.2 / 7.8` (FAIL)
+    - Polish Round 2 (`b9fd3043`): `9.0 / 8.0 / 8.0 / 7.5 / 9.0` (FAIL — only particles `7.5 < 8.0`)
+    - Polish Round 3 (`33044266`): `8.8 / 7.8 / 8.0 / 7.6 / 8.8` (FAIL — grounding shadows `7.8` and sparkle halo tint `7.6` against mint wall).
+  - Reverted all code edits cleanly with `git restore` so `main` stays unbroken, and posted a detailed diagnostic progress comment on `#17` for the next run (next pass: replace the yellow-orange rim in `Palette.MakeParticleStarTexture` with pure warm-white/gold to eliminate greenish-orange alpha blending over the mint wall, and widen/deepen furniture contact shadows).
+
 ## 2026-12-28 — Mode B Critical Review & Issue Triage (#17–#21)
 
 - **Mode:** Mode B (0 open GitHub issues at start -> ran `VerifySceneRender` + full visual/code audit, no code changes).
