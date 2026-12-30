@@ -40,6 +40,7 @@ namespace Schloss
 
         public bool Started { get; private set; }
         public bool DollhouseOpen { get; private set; }
+        public CastleDollhouse3D Dollhouse => _dollhouse;
         public bool ModalOpen { get; set; }
 
         private DioramaId _currentId = DioramaId.RoseFountain;
@@ -352,11 +353,9 @@ namespace Schloss
             _skyBackdrop = GameObject.CreatePrimitive(PrimitiveType.Quad);
             _skyBackdrop.name = "SkyGradientBackdrop";
             SafeDestroy(_skyBackdrop.GetComponent<Collider>());
-            _skyBackdrop.transform.SetParent(_islandRoot, false);
             _skyBackdrop.transform.localScale = new Vector3(180f, 115f, 1f);
             _skyBackdropRend = _skyBackdrop.GetComponent<Renderer>();
             _skyBackdropRend.sharedMaterial = _skyMorningMat;
-            PositionSkyBackdrop();
         }
 
         private static void ClearMaterialBucket(List<Material> bucket)
@@ -461,6 +460,11 @@ namespace Schloss
         {
             _islandRoot = new GameObject("IslandRoot").transform;
             _islandRoot.SetParent(transform, false);
+            if (_skyBackdrop != null)
+            {
+                _skyBackdrop.transform.SetParent(_islandRoot, false);
+                PositionSkyBackdrop();
+            }
 
             _worldRoot = new GameObject("WorldContent").transform;
             _worldRoot.SetParent(_islandRoot, false);
@@ -853,6 +857,7 @@ namespace Schloss
                 if (_islandRoot != null) _islandRoot.gameObject.SetActive(false);
                 if (_cloudRoot != null) _cloudRoot.gameObject.SetActive(false);
                 if (_starRoot != null) _starRoot.gameObject.SetActive(false);
+                if (_sunLight != null) _sunLight.shadows = LightShadows.None;
                 if (_dollhouse != null)
                 {
                     _dollhouse.InjectReferences(this, _audio, _camRig, _mainCam);

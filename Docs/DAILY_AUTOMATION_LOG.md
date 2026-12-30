@@ -1,5 +1,22 @@
 # Daily Overnight Automation Log — *Das Schloss auf dem Berg*
 
+## 2026-12-30 — Fixed #17: Fix SkyGradientBackdrop leak into 3D Dollhouse & polish Dollhouse corner seams, particles, and furniture collision
+
+- **Mode:** Mode A (selected oldest `priority:high` open issue `#17`).
+- **Implemented:**
+  - **SkyGradientBackdrop Parenting & Indoor Lighting (`Assets/Scripts/DioramaGameController.cs`):** Moved `_skyBackdrop` parenting under `_islandRoot` inside `InitRoots()` (after `_islandRoot` exists) and disabled directional `_sunLight.shadows` while Dollhouse is open (restored via `ApplyTimeOfDay(false)` on close). Eliminates the diagonal sky-quad seam across Salon, Tea, and Bedroom.
+  - **Dollhouse Architecture, Framing, Sconce & Grounding Shadows (`Assets/Scripts/CastleDollhouse3D.cs`, `Assets/Scripts/Palette.cs`):**
+    - Butt-jointed `BackWall`, `LeftWall`, `WainL`/`WainB`, `RailL`/`RailB`, `MoldB`/`MoldL`, and flush `RoomPlinth` with `ShadowCastingMode.Off` on trim/decor — zero corner interpenetration, z-fighting, or shadow acne.
+    - Added recessed window sills/curtains/rods, per-room framed wall art, cohesive multi-part warm wall sconce fixture (backplate + arm + cup + cream lampshade + fill light), macaron floor cushions, thin woven rug (`y = 0.016f` top), balanced `13.9f` Dollhouse camera framing clear of top HUD pills and bottom edge, and extended `Palette.MakeShadowTexture()` with `flatCore` radial fill for crisp furniture/character contact shadows.
+  - **Furniture Collision (`Assets/Scripts/CastleDollhouse3D.cs`):** Added 2-pass `ResolveWalkPos()` box/circle projection for Salon, Tea, and Bedroom props (plus companion collision avoidance and smooth Bed climb-on/step-off) applied across tap-to-move, direct stick/D-Pad movement, and character updates.
+  - **Fairytale Billboard Particles (`Assets/Scripts/CastleDollhouse3D.cs`, `Assets/Scripts/Palette.cs`):** Replaced primitive sphere bursts in `CastleDollhouse3D` with shared `DioramaParticles`, removed the muddy orange/pink outer halos in `Palette.MakeParticleStarTexture()` and `Palette.MakeParticleHeartTexture()`, and added `PreviewTeaBurstForCapture()` in `VerifySceneRender`.
+- **Verification & Gates:**
+  - **Independent Visual Critic (Polish Round 1):** **PASS** across all 5 categories (`9.3 / 8.8 / 8.3 / 9.1 / 8.6`, all `>= 8.0`).
+  - `SetupProjectAndBuildScene`: PASS (`Logs/gate-setup.log`)
+  - `VerifySceneRender`: PASS (`Logs/gate-verify.log`, `worldChildren=178`, `SkyGradientBackdrop` verified inactive inside Dollhouse & restored on close, TeaTable & Bed collision verified)
+  - `BuildAndroidApk`: PASS (`Logs/gate-apk.log`, `Builds/DasSchlossAufDemBerg.apk`, `52,279,196` bytes)
+  - Published `--latest` GitHub Release `v2.2.2` attaching `DasSchlossAufDemBerg-v2.2.2.apk`.
+
 ## 2026-12-29 — Progress on #17 (Blocked at Critic Gate after 3 Polish Rounds; Reverted Cleanly)
 
 - **Mode:** Mode A (selected oldest `priority:high` open issue `#17`).

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Schloss
 {
@@ -44,17 +45,11 @@ namespace Schloss
         private Light _roomLight;
         private readonly List<Material> _roomMats = new List<Material>();
         private readonly List<Material> _heroMats = new List<Material>();
-        private readonly List<ParticleRt> _particles = new List<ParticleRt>();
+        private DioramaParticles _fx;
+        private Texture2D _shadowTex;
+        private Material _shadowMat;
 
-        private class ParticleRt
-        {
-            public Transform tr;
-            public Renderer rend;
-            public Vector3 vel;
-            public float age, life, baseScale, gravity, spin;
-            public Color color;
-            public Material mat;
-        }
+        public Vector3 HeroPosition => _heroPos;
 
         private HeroId _heroId = HeroId.Ansunet;
         private OutfitId _outfitId = OutfitId.starter;
@@ -125,12 +120,7 @@ namespace Schloss
 
         private void ClearParticles()
         {
-            for (int i = _particles.Count - 1; i >= 0; i--)
-            {
-                SafeDestroy(_particles[i].mat);
-                if (_particles[i].tr != null) SafeDestroy(_particles[i].tr.gameObject);
-            }
-            _particles.Clear();
+            _fx?.ClearParticles();
         }
 
         public void Open(HeroId hero, OutfitId outfit, DollhouseRoom room = DollhouseRoom.Salon)
@@ -140,7 +130,7 @@ namespace Schloss
             _outfitId = outfit;
             IsOpen = true;
             BuildRoom(room);
-            _camRig?.SetDollhouseMode(true, new Vector3(-0.35f, 1.32f, -0.35f), 9.4f, 1.04f, 0.24f);
+            _camRig?.SetDollhouseMode(true, new Vector3(-0.24f, 1.40f, -0.24f), 13.9f, 1.03f, 0.24f);
         }
 
         public void SwitchRoom(DollhouseRoom room)
@@ -153,19 +143,85 @@ namespace Schloss
         public void MoveHeroDirect(Vector2 worldDir, float dt)
         {
             if (!IsOpen || _root == null || worldDir.sqrMagnitude < 0.001f) return;
-            _onBed = false;
             _pendingHit = null;
             Vector2 dir = worldDir.normalized;
             float step = 2.85f * dt;
             Vector3 next = _heroPos + new Vector3(dir.x * step, 0f, dir.y * step);
-            next.x = Mathf.Clamp(next.x, -2.45f, 2.45f);
-            next.z = Mathf.Clamp(next.z, -1.65f, 2.05f);
-            next.y = 0f;
+            bool insideBedNow = _onBed && IsInsideBedFootprint(next);
+            next = ResolveWalkPos(next, insideBedNow);
+            if (!insideBedNow) _onBed = false;
+            next.y = _onBed ? 0.56f : 0f;
             _heroTarget = next;
             _heroPos = next;
             _heroDir = new Vector3(dir.x, 0f, dir.y);
             _walkPhase += dt * 10f;
             _directMoveTimer = 0.12f;
+        }
+
+        private bool IsInsideBedFootprint(Vector3 p)
+        {
+            return CurrentRoom == DollhouseRoom.Bedroom
+                && Mathf.Abs(p.x - (-0.55f)) < 1.24f
+                && Mathf.Abs(p.z - (-0.95f)) < 0.92f;
+        }
+
+        public Vector3 ResolveWalkPos(Vector3 pos, bool ignoreBed = false)
+        {
+            Vector3 p = pos;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                p.x = Mathf.Clamp(p.x, -2.45f, 2.45f);
+                p.z = Mathf.Clamp(p.z, -1.65f, 2.05f);
+
+                // Macaron cushions in front-right corner (all rooms)
+                PushOutCircle(ref p, -2.25f, 1.50f, 0.62f);
+
+                if (CurrentRoom == DollhouseRoom.Salon)
+                {
+                    PushOutBox(ref p, -1.55f, -1.25f, 0.62f, 0.55f); // Throne
+                    PushOutCircle(ref p, 0.0f, -1.35f, 0.72f);         // Crown pedestal
+                    PushOutBox(ref p, 1.75f, -1.15f, 0.64f, 0.46f);   // Mirror
+                }
+                else if (CurrentRoom == DollhouseRoom.Tea)
+                {
+                    PushOutCircle(ref p, 0.05f, -0.35f, 1.06f);  // Tea table
+                    PushOutCircle(ref p, -1.55f, -0.35f, 0.62f); // Left chair
+                    PushOutCircle(ref p, 1.65f, -0.35f, 0.62f);  // Right chair
+                }
+                else
+                {
+                    if (!ignoreBed)
+                        PushOutBox(ref p, -0.55f, -0.95f, 1.28f, 0.96f); // Canopy bed
+                    PushOutBox(ref p, 1.65f, -1.25f, 0.62f, 0.55f);     // Nightstand & lamp
+                }
+            }
+            p.x = Mathf.Clamp(p.x, -2.45f, 2.45f);
+            p.z = Mathf.Clamp(p.z, -1.65f, 2.05f);
+            return p;
+        }
+
+        private static void PushOutBox(ref Vector3 p, float cx, float cz, float hx, float hz)
+        {
+            float dx = p.x - cx;
+            float dz = p.z - cz;
+            if (Mathf.Abs(dx) >= hx || Mathf.Abs(dz) >= hz) return;
+            float penX = hx - Mathf.Abs(dx);
+            float penZ = hz - Mathf.Abs(dz);
+            if (penX < penZ) p.x = cx + (dx >= 0f ? hx : -hx);
+            else p.z = cz + (dz >= 0f ? hz : -hz);
+        }
+
+        private static void PushOutCircle(ref Vector3 p, float cx, float cz, float r)
+        {
+            float dx = p.x - cx;
+            float dz = p.z - cz;
+            float dSq = dx * dx + dz * dz;
+            if (dSq >= r * r) return;
+            float d = Mathf.Sqrt(dSq);
+            if (d < 0.0001f) { p.z = cz + r; return; }
+            float s = r / d;
+            p.x = cx + dx * s;
+            p.z = cz + dz * s;
         }
 
         public void InteractNearest()
@@ -178,7 +234,7 @@ namespace Schloss
             }
 
             DollhouseHitKind? bestKind = null;
-            float bestDist = 1.65f;
+            float bestDist = 1.75f;
             void Check(DollhouseHitKind kind, Vector2 pos)
             {
                 float d = Vector2.Distance(new Vector2(_heroPos.x, _heroPos.z), pos);
@@ -249,6 +305,8 @@ namespace Schloss
         private void OnDestroy()
         {
             ClearRoom();
+            _fx?.Dispose();
+            _fx = null;
         }
 
         private void ClearRoom()
@@ -264,11 +322,44 @@ namespace Schloss
             _teapotTr = _lampGlowTr = _crownFloatTr = null;
             ClearMaterialList(_heroMats);
             ClearMaterialList(_roomMats);
+            SafeDestroy(_shadowTex);
+            _shadowTex = null;
+            _shadowMat = null;
         }
 
         private Material MakeLit(Color color, float smoothness, Color? emissive = null, float emMul = 0f, List<Material> bucket = null)
         {
             return _game.CreateNormalizedLit(color, smoothness, null, emissive, emMul, bucket ?? _roomMats);
+        }
+
+        private GameObject CreateRoomPart(PrimitiveType primitive, string partName, Vector3 pos, Vector3 scale, Material mat, Transform parent = null)
+        {
+            var go = GameObject.CreatePrimitive(primitive);
+            go.name = partName;
+            SafeDestroy(go.GetComponent<Collider>());
+            go.transform.SetParent(parent != null ? parent : _root.transform, false);
+            go.transform.localPosition = pos;
+            go.transform.localScale = scale;
+            var r = go.GetComponent<Renderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            return go;
+        }
+
+        private void AddContactShadow(Transform parent, Vector3 localPos, float sx, float sz)
+        {
+            if (_shadowMat == null) return;
+            var sh = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            sh.name = "ContactShadow";
+            SafeDestroy(sh.GetComponent<Collider>());
+            sh.transform.SetParent(parent, false);
+            sh.transform.localPosition = localPos;
+            sh.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            sh.transform.localScale = new Vector3(sx, sz, 1f);
+            var r = sh.GetComponent<Renderer>();
+            r.sharedMaterial = _shadowMat;
+            r.shadowCastingMode = ShadowCastingMode.Off;
+            r.receiveShadows = false;
         }
 
         private GameObject PlaceModel(string prefabName, Vector3 pos, float rotY, float scale, DollhouseHitKind hitKind, Vector3 colCenter, Vector3 colSize)
@@ -293,6 +384,88 @@ namespace Schloss
                 _game.NormalizeModelMaterialsInto(inst, _roomMats);
             }
             return go;
+        }
+
+        private void BuildWindow(DollhouseRoom room, Material trimMat, Material goldMat, Material winMat)
+        {
+            float winX = room == DollhouseRoom.Bedroom ? 1.85f : 0f;
+            float winY = room == DollhouseRoom.Bedroom ? 2.30f : 2.25f;
+            Color drapeCol = room == DollhouseRoom.Salon ? Palette.Hex("#FF82BF")
+                           : room == DollhouseRoom.Tea   ? Palette.Hex("#FF9CC9")
+                                                         : Palette.Hex("#C58CF5");
+            var drapeMat = MakeLit(drapeCol, 0.18f);
+
+            CreateRoomPart(PrimitiveType.Cube, "WinFrame", new Vector3(winX, winY, -2.49f), new Vector3(1.58f, 1.58f, 0.06f), trimMat);
+            CreateRoomPart(PrimitiveType.Quad, "WinGlow", new Vector3(winX, winY, -2.455f), new Vector3(1.30f, 1.30f, 1f), winMat);
+            CreateRoomPart(PrimitiveType.Cube, "WinMullionH", new Vector3(winX, winY, -2.445f), new Vector3(1.34f, 0.07f, 0.04f), trimMat);
+            CreateRoomPart(PrimitiveType.Cube, "WinMullionV", new Vector3(winX, winY, -2.445f), new Vector3(0.07f, 1.34f, 0.04f), trimMat);
+            CreateRoomPart(PrimitiveType.Cube, "WinSill", new Vector3(winX, winY - 0.80f, -2.42f), new Vector3(1.74f, 0.09f, 0.18f), trimMat);
+            CreateRoomPart(PrimitiveType.Cube, "CurtainRod", new Vector3(winX, winY + 0.86f, -2.41f), new Vector3(1.94f, 0.05f, 0.06f), goldMat);
+            CreateRoomPart(PrimitiveType.Cube, "CurtainL", new Vector3(winX - 0.82f, winY + 0.02f, -2.42f), new Vector3(0.28f, 1.62f, 0.08f), drapeMat);
+            CreateRoomPart(PrimitiveType.Cube, "CurtainR", new Vector3(winX + 0.82f, winY + 0.02f, -2.42f), new Vector3(0.28f, 1.62f, 0.08f), drapeMat);
+        }
+
+        private void BuildWallDecor(DollhouseRoom room, Material goldMat, Material rugMat, Material winMat)
+        {
+            // Framed storybook picture on right-hand wall (x = -3.11 inner face)
+            var frameRoot = new GameObject("WallArtFrame").transform;
+            frameRoot.SetParent(_root.transform, false);
+            frameRoot.localPosition = new Vector3(-3.09f, 2.08f, 0.35f);
+
+            var canvasMat = MakeLit(room == DollhouseRoom.Bedroom ? Palette.Hex("#262C6E") : Palette.Hex("#FFF9F2"), 0.14f);
+            CreateRoomPart(PrimitiveType.Cube, "FrameOuter", Vector3.zero, new Vector3(0.04f, 0.92f, 0.74f), goldMat, frameRoot);
+            CreateRoomPart(PrimitiveType.Cube, "FrameCanvas", new Vector3(0.015f, 0f, 0f), new Vector3(0.02f, 0.76f, 0.58f), canvasMat, frameRoot);
+
+            if (room == DollhouseRoom.Salon)
+            {
+                CreateRoomPart(PrimitiveType.Cube, "CrownBase", new Vector3(0.03f, -0.07f, 0f), new Vector3(0.02f, 0.11f, 0.28f), goldMat, frameRoot);
+                for (int i = -1; i <= 1; i++)
+                    CreateRoomPart(PrimitiveType.Sphere, "CrownPt_" + i, new Vector3(0.03f, 0.04f + (i == 0 ? 0.04f : 0f), i * 0.10f), Vector3.one * 0.08f, goldMat, frameRoot);
+            }
+            else if (room == DollhouseRoom.Tea)
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    float a = (i / 5f) * Mathf.PI * 2f;
+                    CreateRoomPart(PrimitiveType.Sphere, "Petal_" + i, new Vector3(0.03f, Mathf.Sin(a) * 0.10f, Mathf.Cos(a) * 0.10f), new Vector3(0.03f, 0.11f, 0.11f), rugMat, frameRoot);
+                }
+                CreateRoomPart(PrimitiveType.Sphere, "FlowerCore", new Vector3(0.035f, 0f, 0f), new Vector3(0.03f, 0.09f, 0.09f), goldMat, frameRoot);
+            }
+            else
+            {
+                CreateRoomPart(PrimitiveType.Sphere, "MoonDisc", new Vector3(0.03f, 0.03f, -0.04f), new Vector3(0.02f, 0.22f, 0.22f), goldMat, frameRoot);
+                CreateRoomPart(PrimitiveType.Sphere, "MoonCut", new Vector3(0.034f, 0.06f, 0.02f), new Vector3(0.02f, 0.18f, 0.18f), canvasMat, frameRoot);
+                CreateRoomPart(PrimitiveType.Sphere, "StarA", new Vector3(0.03f, 0.16f, 0.14f), Vector3.one * 0.06f, goldMat, frameRoot);
+                CreateRoomPart(PrimitiveType.Sphere, "StarB", new Vector3(0.03f, -0.06f, 0.16f), Vector3.one * 0.05f, goldMat, frameRoot);
+            }
+
+            // Warm wall sconce fixture (backplate + bracket arm + cup + cream lampshade)
+            var shadeMat = MakeLit(Palette.Hex("#FFF6D8"), 0.20f, Palette.Hex("#FFE4A0"), 0.42f);
+            CreateRoomPart(PrimitiveType.Cube, "SconceMount", new Vector3(-3.095f, 2.12f, -0.55f), new Vector3(0.04f, 0.24f, 0.16f), goldMat);
+            CreateRoomPart(PrimitiveType.Cube, "SconceArm", new Vector3(-3.025f, 2.08f, -0.55f), new Vector3(0.14f, 0.04f, 0.04f), goldMat);
+            CreateRoomPart(PrimitiveType.Cylinder, "SconceCup", new Vector3(-2.96f, 2.12f, -0.55f), new Vector3(0.10f, 0.04f, 0.10f), goldMat);
+            CreateRoomPart(PrimitiveType.Cylinder, "SconceShade", new Vector3(-2.96f, 2.24f, -0.55f), new Vector3(0.20f, 0.09f, 0.20f), shadeMat);
+            var sconceLightGo = new GameObject("SconceLight");
+            sconceLightGo.transform.SetParent(_root.transform, false);
+            sconceLightGo.transform.localPosition = new Vector3(-2.76f, 2.28f, -0.55f);
+            var sl = sconceLightGo.AddComponent<Light>();
+            sl.type = LightType.Point;
+            sl.color = Palette.Hex("#FFE8BC");
+            sl.range = 4.2f;
+            sl.intensity = 0.55f;
+            sl.shadows = LightShadows.None;
+
+            // Stacked pastel macaron floor cushions in front-right corner
+            var cushRoot = new GameObject("MacaronCushions").transform;
+            cushRoot.SetParent(_root.transform, false);
+            cushRoot.localPosition = new Vector3(-2.25f, 0f, 1.50f);
+            var butterMat = MakeLit(Palette.Hex("#FFE7A0"), 0.24f);
+            var creamMat = MakeLit(Palette.Hex("#FFF7EC"), 0.20f);
+            var berryMat = MakeLit(Palette.Hex("#FF9AC8"), 0.24f);
+            AddContactShadow(cushRoot, new Vector3(0f, 0.008f, 0f), 1.20f, 1.20f);
+            CreateRoomPart(PrimitiveType.Cylinder, "MacaronBot", new Vector3(0f, 0.075f, 0f), new Vector3(0.76f, 0.075f, 0.76f), butterMat, cushRoot);
+            CreateRoomPart(PrimitiveType.Cylinder, "MacaronFill", new Vector3(0f, 0.08f, 0f), new Vector3(0.78f, 0.024f, 0.78f), creamMat, cushRoot);
+            CreateRoomPart(PrimitiveType.Cylinder, "MacaronTop", new Vector3(-0.04f, 0.19f, -0.02f), new Vector3(0.66f, 0.06f, 0.66f), berryMat, cushRoot);
         }
 
         private void BuildRoom(DollhouseRoom room)
@@ -345,113 +518,41 @@ namespace Schloss
             var goldMat = MakeLit(Palette.GoldAccent, 0.65f, Palette.GoldEmissive, 0.25f);
             var rugMat = MakeLit(rugCol, 0.12f);
             var winMat = _game.CreateUnlitTransparent(null, Palette.WindowWarm, 0.95f, _roomMats);
+            _shadowTex = Palette.MakeShadowTexture(0.58f, 1.15f, 0.36f);
+            _shadowMat = _game.CreateUnlitTransparent(_shadowTex, Palette.PureWhite, 1f, _roomMats);
 
-            // Floor slab + tap collider
+            // Floor slab + tap collider (aligned flush with outer wall edges at x=-3.33, z=-2.73)
             var floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
             floor.name = "RoomFloor";
             floor.transform.SetParent(_root.transform, false);
-            floor.transform.localPosition = new Vector3(0f, -0.22f, 0f);
-            floor.transform.localScale = new Vector3(6.6f, 0.44f, 5.4f);
+            floor.transform.localPosition = new Vector3(-0.015f, -0.22f, -0.015f);
+            floor.transform.localScale = new Vector3(6.63f, 0.44f, 5.43f);
             floor.GetComponent<Renderer>().sharedMaterial = floorMat;
             floor.AddComponent<DollhouseHitProxy>().kind = DollhouseHitKind.Floor;
 
-            // Cozy scalloped base trim
-            var plinth = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(plinth.GetComponent<Collider>());
-            plinth.transform.SetParent(_root.transform, false);
-            plinth.transform.localPosition = new Vector3(0f, -0.50f, 0f);
-            plinth.transform.localScale = new Vector3(6.9f, 0.16f, 5.7f);
-            plinth.GetComponent<Renderer>().sharedMaterial = goldMat;
+            // Flush gold base plinth (y=[-0.60, -0.44], zero overlap with floor)
+            CreateRoomPart(PrimitiveType.Cube, "RoomPlinth", new Vector3(-0.015f, -0.52f, -0.015f), new Vector3(6.93f, 0.16f, 5.73f), goldMat);
 
-            // Back wall & Left cutaway wall
-            var backWall = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(backWall.GetComponent<Collider>());
-            backWall.transform.SetParent(_root.transform, false);
-            backWall.transform.localPosition = new Vector3(0f, 1.85f, -2.62f);
-            backWall.transform.localScale = new Vector3(6.6f, 3.7f, 0.22f);
-            backWall.GetComponent<Renderer>().sharedMaterial = wallMat;
+            // Butt-jointed back & left cutaway walls (zero corner interpenetration)
+            CreateRoomPart(PrimitiveType.Cube, "BackWall", new Vector3(-0.015f, 1.85f, -2.62f), new Vector3(6.63f, 3.70f, 0.22f), wallMat);
+            CreateRoomPart(PrimitiveType.Cube, "LeftWall", new Vector3(-3.22f, 1.85f, 0.095f), new Vector3(0.22f, 3.70f, 5.21f), wallMat);
 
-            var leftWall = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(leftWall.GetComponent<Collider>());
-            leftWall.transform.SetParent(_root.transform, false);
-            leftWall.transform.localPosition = new Vector3(-3.22f, 1.85f, 0f);
-            leftWall.transform.localScale = new Vector3(0.22f, 3.7f, 5.4f);
-            leftWall.GetComponent<Renderer>().sharedMaterial = wallMat;
+            // Butt-jointed white wainscoting & chair rail (zero corner overlap or shadow acne)
+            CreateRoomPart(PrimitiveType.Cube, "WainL", new Vector3(-3.08f, 0.48f, 0.095f), new Vector3(0.06f, 0.96f, 5.21f), trimMat);
+            CreateRoomPart(PrimitiveType.Cube, "WainB", new Vector3(0.125f, 0.48f, -2.48f), new Vector3(6.35f, 0.96f, 0.06f), trimMat);
+            CreateRoomPart(PrimitiveType.Cube, "RailL", new Vector3(-3.0725f, 0.985f, 0.095f), new Vector3(0.075f, 0.05f, 5.21f), trimMat);
+            CreateRoomPart(PrimitiveType.Cube, "RailB", new Vector3(0.1325f, 0.985f, -2.4725f), new Vector3(6.335f, 0.05f, 0.075f), trimMat);
 
-            // White wainscoting & gold cornice moldings
-            var wainB = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(wainB.GetComponent<Collider>());
-            wainB.transform.SetParent(_root.transform, false);
-            wainB.transform.localPosition = new Vector3(0f, 0.48f, -2.49f);
-            wainB.transform.localScale = new Vector3(6.5f, 0.96f, 0.06f);
-            wainB.GetComponent<Renderer>().sharedMaterial = trimMat;
+            // Butt-jointed gold cornice cap resting cleanly atop walls (y=[3.70, 3.84])
+            CreateRoomPart(PrimitiveType.Cube, "MoldB", new Vector3(-0.015f, 3.77f, -2.60f), new Vector3(6.63f, 0.14f, 0.26f), goldMat);
+            CreateRoomPart(PrimitiveType.Cube, "MoldL", new Vector3(-3.20f, 3.77f, 0.115f), new Vector3(0.26f, 0.14f, 5.17f), goldMat);
 
-            var wainL = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(wainL.GetComponent<Collider>());
-            wainL.transform.SetParent(_root.transform, false);
-            wainL.transform.localPosition = new Vector3(-3.09f, 0.48f, 0f);
-            wainL.transform.localScale = new Vector3(0.06f, 0.96f, 5.3f);
-            wainL.GetComponent<Renderer>().sharedMaterial = trimMat;
+            BuildWindow(room, trimMat, goldMat, winMat);
+            BuildWallDecor(room, goldMat, rugMat, winMat);
 
-            var moldB = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(moldB.GetComponent<Collider>());
-            moldB.transform.SetParent(_root.transform, false);
-            moldB.transform.localPosition = new Vector3(0f, 3.66f, -2.46f);
-            moldB.transform.localScale = new Vector3(6.6f, 0.14f, 0.16f);
-            moldB.GetComponent<Renderer>().sharedMaterial = goldMat;
-
-            var moldL = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(moldL.GetComponent<Collider>());
-            moldL.transform.SetParent(_root.transform, false);
-            moldL.transform.localPosition = new Vector3(-3.06f, 3.66f, 0f);
-            moldL.transform.localScale = new Vector3(0.16f, 0.14f, 5.4f);
-            moldL.GetComponent<Renderer>().sharedMaterial = goldMat;
-
-            // Glowing castle window on back wall (shifted right in Bedroom so canopy bed never covers it)
-            float winX = room == DollhouseRoom.Bedroom ? 1.85f : 0f;
-            float winY = room == DollhouseRoom.Bedroom ? 2.30f : 2.25f;
-            var winFrame = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(winFrame.GetComponent<Collider>());
-            winFrame.transform.SetParent(_root.transform, false);
-            winFrame.transform.localPosition = new Vector3(winX, winY, -2.49f);
-            winFrame.transform.localScale = new Vector3(1.55f, 1.55f, 0.08f);
-            winFrame.GetComponent<Renderer>().sharedMaterial = trimMat;
-
-            var winGlow = GameObject.CreatePrimitive(PrimitiveType.Quad);
-            SafeDestroy(winGlow.GetComponent<Collider>());
-            winGlow.transform.SetParent(_root.transform, false);
-            winGlow.transform.localPosition = new Vector3(winX, winY, -2.44f);
-            winGlow.transform.localScale = new Vector3(1.28f, 1.28f, 1f);
-            winGlow.GetComponent<Renderer>().sharedMaterial = winMat;
-
-            var mulH = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(mulH.GetComponent<Collider>());
-            mulH.transform.SetParent(_root.transform, false);
-            mulH.transform.localPosition = new Vector3(winX, winY, -2.43f);
-            mulH.transform.localScale = new Vector3(1.32f, 0.07f, 0.04f);
-            mulH.GetComponent<Renderer>().sharedMaterial = trimMat;
-
-            var mulV = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            SafeDestroy(mulV.GetComponent<Collider>());
-            mulV.transform.SetParent(_root.transform, false);
-            mulV.transform.localPosition = new Vector3(winX, winY, -2.43f);
-            mulV.transform.localScale = new Vector3(0.07f, 1.32f, 0.04f);
-            mulV.GetComponent<Renderer>().sharedMaterial = trimMat;
-
-            // Plush circular rug
-            var rug = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            SafeDestroy(rug.GetComponent<Collider>());
-            rug.transform.SetParent(_root.transform, false);
-            rug.transform.localPosition = new Vector3(0.1f, 0.02f, 0.45f);
-            rug.transform.localScale = new Vector3(2.9f, 0.025f, 2.2f);
-            rug.GetComponent<Renderer>().sharedMaterial = rugMat;
-
-            var rugRim = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            SafeDestroy(rugRim.GetComponent<Collider>());
-            rugRim.transform.SetParent(_root.transform, false);
-            rugRim.transform.localPosition = new Vector3(0.1f, 0.014f, 0.45f);
-            rugRim.transform.localScale = new Vector3(3.1f, 0.02f, 2.4f);
-            rugRim.GetComponent<Renderer>().sharedMaterial = goldMat;
+            // Thin plush woven rug (top at y=0.016f so contact shadows at y=0.020f never sink underneath!)
+            CreateRoomPart(PrimitiveType.Cylinder, "RoomRug", new Vector3(0.1f, 0.008f, 0.45f), new Vector3(2.9f, 0.008f, 2.2f), rugMat);
+            CreateRoomPart(PrimitiveType.Cylinder, "RoomRugRim", new Vector3(0.1f, 0.005f, 0.45f), new Vector3(3.1f, 0.006f, 2.4f), goldMat);
 
             // Room point light
             var lGo = new GameObject("RoomLight");
@@ -463,19 +564,18 @@ namespace Schloss
             _roomLight.range = 12f;
             _roomLight.intensity = 2.6f;
 
-            // Place room-specific Blender 3D furniture!
+            // Place room-specific Blender 3D furniture with soft grounding contact shadows!
             if (room == DollhouseRoom.Salon)
             {
-                PlaceModel("doll_throne_3d", new Vector3(-1.55f, 0f, -1.25f), 20f, 1.05f, DollhouseHitKind.Throne, new Vector3(0f, 0.9f, 0f), new Vector3(1.1f, 1.9f, 1.0f));
-                PlaceModel("doll_mirror_3d", new Vector3(1.75f, 0f, -1.15f), -25f, 1.05f, DollhouseHitKind.Mirror, new Vector3(0f, 0.95f, 0f), new Vector3(1.2f, 1.9f, 0.7f));
+                var throneGo = PlaceModel("doll_throne_3d", new Vector3(-1.55f, 0f, -1.25f), 20f, 1.05f, DollhouseHitKind.Throne, new Vector3(0f, 0.9f, 0f), new Vector3(1.1f, 1.9f, 1.0f));
+                AddContactShadow(throneGo.transform, new Vector3(0f, 0.008f, 0f), 1.56f, 1.38f);
+
+                var mirrorGo = PlaceModel("doll_mirror_3d", new Vector3(1.75f, 0f, -1.15f), -25f, 1.05f, DollhouseHitKind.Mirror, new Vector3(0f, 0.95f, 0f), new Vector3(1.2f, 1.9f, 0.7f));
+                AddContactShadow(mirrorGo.transform, new Vector3(0f, 0.008f, 0f), 1.56f, 0.96f);
 
                 // Floating sparkling royal crown centerpiece above plush pedestal
-                var ped = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                SafeDestroy(ped.GetComponent<Collider>());
-                ped.transform.SetParent(_root.transform, false);
-                ped.transform.localPosition = new Vector3(0f, 0.42f, -1.35f);
-                ped.transform.localScale = new Vector3(0.75f, 0.42f, 0.75f);
-                ped.GetComponent<Renderer>().sharedMaterial = trimMat;
+                var ped = CreateRoomPart(PrimitiveType.Cylinder, "CrownPedestal", new Vector3(0f, 0.42f, -1.35f), new Vector3(0.75f, 0.42f, 0.75f), trimMat);
+                AddContactShadow(_root.transform, new Vector3(0f, 0.008f, -1.35f), 1.20f, 1.20f);
 
                 var cGo = new GameObject("SalonCrown");
                 cGo.transform.SetParent(_root.transform, false);
@@ -483,20 +583,11 @@ namespace Schloss
                 var cCol = cGo.AddComponent<SphereCollider>();
                 cCol.radius = 0.48f;
                 cGo.AddComponent<DollhouseHitProxy>().kind = DollhouseHitKind.Crown;
-                var gem = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                SafeDestroy(gem.GetComponent<Collider>());
-                gem.transform.SetParent(cGo.transform, false);
-                gem.transform.localScale = new Vector3(0.54f, 0.16f, 0.54f);
-                gem.GetComponent<Renderer>().sharedMaterial = goldMat;
+                CreateRoomPart(PrimitiveType.Cylinder, "CrownBand", Vector3.zero, new Vector3(0.54f, 0.16f, 0.54f), goldMat, cGo.transform);
                 for (int i = 0; i < 5; i++)
                 {
                     float a = (i / 5f) * Mathf.PI * 2f;
-                    var pt = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    SafeDestroy(pt.GetComponent<Collider>());
-                    pt.transform.SetParent(cGo.transform, false);
-                    pt.transform.localPosition = new Vector3(Mathf.Cos(a) * 0.24f, 0.18f, Mathf.Sin(a) * 0.24f);
-                    pt.transform.localScale = Vector3.one * 0.16f;
-                    pt.GetComponent<Renderer>().sharedMaterial = (i % 2 == 0) ? goldMat : rugMat;
+                    CreateRoomPart(PrimitiveType.Sphere, "CrownGem_" + i, new Vector3(Mathf.Cos(a) * 0.24f, 0.18f, Mathf.Sin(a) * 0.24f), Vector3.one * 0.16f, (i % 2 == 0) ? goldMat : rugMat, cGo.transform);
                 }
                 _crownFloatTr = cGo.transform;
 
@@ -506,6 +597,7 @@ namespace Schloss
             else if (room == DollhouseRoom.Tea)
             {
                 var tableGo = PlaceModel("doll_tea_table_3d", new Vector3(0.05f, 0f, -0.35f), 0f, 1.10f, DollhouseHitKind.TeaTable, new Vector3(0f, 0.65f, 0f), new Vector3(1.8f, 1.3f, 1.8f));
+                AddContactShadow(tableGo.transform, new Vector3(0f, 0.020f, 0f), 1.65f, 1.65f);
                 _teapotTr = FindChildDeep(tableGo.transform, "Teapot");
                 if (_teapotTr != null) _teapotBaseRot = _teapotTr.localRotation;
 
@@ -516,16 +608,22 @@ namespace Schloss
                 cakeHit.AddComponent<SphereCollider>().radius = 0.44f;
                 cakeHit.AddComponent<DollhouseHitProxy>().kind = DollhouseHitKind.Cupcakes;
 
-                PlaceModel("doll_tea_chair_3d", new Vector3(-1.55f, 0f, -0.35f), -90f, 1.10f, DollhouseHitKind.Floor, new Vector3(0f, 0.5f, 0f), new Vector3(0.75f, 1.0f, 0.75f));
-                PlaceModel("doll_tea_chair_3d", new Vector3(1.65f, 0f, -0.35f), 90f, 1.10f, DollhouseHitKind.Floor, new Vector3(0f, 0.5f, 0f), new Vector3(0.75f, 1.0f, 0.75f));
+                var chairL = PlaceModel("doll_tea_chair_3d", new Vector3(-1.55f, 0f, -0.35f), -90f, 1.10f, DollhouseHitKind.Floor, new Vector3(0f, 0.5f, 0f), new Vector3(0.75f, 1.0f, 0.75f));
+                AddContactShadow(chairL.transform, new Vector3(0f, 0.008f, 0f), 1.14f, 1.14f);
+
+                var chairR = PlaceModel("doll_tea_chair_3d", new Vector3(1.65f, 0f, -0.35f), 90f, 1.10f, DollhouseHitKind.Floor, new Vector3(0f, 0.5f, 0f), new Vector3(0.75f, 1.0f, 0.75f));
+                AddContactShadow(chairR.transform, new Vector3(0f, 0.008f, 0f), 1.14f, 1.14f);
 
                 _heroPos = _heroTarget = new Vector3(0.95f, 0f, 1.15f);
                 _compPos = new Vector3(-0.85f, 0f, 1.15f);
             }
             else
             {
-                PlaceModel("doll_bed_3d", new Vector3(-0.55f, 0f, -0.95f), 0f, 1.08f, DollhouseHitKind.Bed, new Vector3(0f, 0.9f, 0f), new Vector3(2.3f, 2.0f, 1.7f));
+                var bedGo = PlaceModel("doll_bed_3d", new Vector3(-0.55f, 0f, -0.95f), 0f, 1.08f, DollhouseHitKind.Bed, new Vector3(0f, 0.9f, 0f), new Vector3(2.3f, 2.0f, 1.7f));
+                AddContactShadow(bedGo.transform, new Vector3(0f, 0.020f, 0f), 2.58f, 1.96f);
+
                 var lampGo = PlaceModel("doll_lamp_3d", new Vector3(1.65f, 0f, -1.25f), -18f, 1.08f, DollhouseHitKind.Lamp, new Vector3(0f, 0.75f, 0f), new Vector3(0.95f, 1.55f, 0.85f));
+                AddContactShadow(lampGo.transform, new Vector3(0f, 0.008f, 0f), 1.32f, 1.18f);
                 _lampGlowTr = FindChildDeep(lampGo.transform, "LampShade");
 
                 _heroPos = _heroTarget = new Vector3(0.65f, 0f, 1.15f);
@@ -546,6 +644,7 @@ namespace Schloss
 
             _heroGroup = new GameObject("DollhouseHero").transform;
             _heroGroup.SetParent(_root.transform, false);
+            AddContactShadow(_heroGroup, new Vector3(0f, 0.020f, 0f), 0.96f, 0.96f);
             var hPrefab = Resources.Load<GameObject>("Models/" + (isMathilda ? "mathilda_3d" : "ansunet_3d"));
             _outfitGroups.Clear();
             _pTorso = _pArmL = _pArmR = _pLegL = _pLegR = _pPantL = _pPantR = null;
@@ -585,6 +684,7 @@ namespace Schloss
 
             _compGroup = new GameObject("DollhouseCompanion").transform;
             _compGroup.SetParent(_root.transform, false);
+            AddContactShadow(_compGroup, new Vector3(0f, 0.020f, 0f), 0.66f, 0.66f);
             var col = _compGroup.gameObject.AddComponent<SphereCollider>();
             col.center = new Vector3(0f, 0.36f, 0f);
             col.radius = 0.42f;
@@ -676,10 +776,8 @@ namespace Schloss
                     case DollhouseHitKind.Floor:
                         _onBed = false;
                         Vector3 lp = _root.transform.InverseTransformPoint(h.point);
-                        lp.x = Mathf.Clamp(lp.x, -2.45f, 2.45f);
-                        lp.z = Mathf.Clamp(lp.z, -1.65f, 2.05f);
                         lp.y = 0f;
-                        _heroTarget = lp;
+                        _heroTarget = ResolveWalkPos(lp, false);
                         _pendingHit = null;
                         _audio?.PlayChime("tap");
                         return;
@@ -753,34 +851,32 @@ namespace Schloss
             }
         }
 
-        private void SpawnBurst(Vector3 pos, int count, Color[] colors)
+        private void SpawnBurst(Vector3 pos, int count, Color[] colors, ParticleKind? forcedKind = null)
         {
-            if (_root == null) return;
-            for (int i = 0; i < count; i++)
+            if (_root == null || _game == null) return;
+            if (_fx == null) _fx = new DioramaParticles(SafeDestroy);
+            _fx.SpawnBurst(_root.transform, pos, count, colors, (tex, col, alpha) => _game.CreateUnlitTransparent(tex, col, alpha, null), forcedKind);
+        }
+
+        public void PreviewTeaBurstForCapture()
+        {
+            if (!IsOpen || _root == null) return;
+            _fx?.ClearParticles();
+            SpawnBurst(new Vector3(-0.35f, 1.38f, -0.35f), 8, new[] { Palette.Hex("#FFB830"), Palette.Hex("#FF6EA8"), Palette.PureWhite }, ParticleKind.Sparkle);
+            SpawnBurst(new Vector3(0.45f, 1.35f, -0.25f), 6, Palette.ParticleHearts, ParticleKind.Heart);
+            PreviewTickForCapture(0.16f);
+        }
+
+        public void PreviewTickForCapture(float simSeconds)
+        {
+            if (!IsOpen || _root == null) return;
+            const float step = 0.04f;
+            int steps = Mathf.Max(1, Mathf.CeilToInt(simSeconds / step));
+            float dt = simSeconds / steps;
+            Quaternion camRot = _mainCam != null ? _mainCam.transform.rotation : Quaternion.identity;
+            for (int i = 0; i < steps; i++)
             {
-                var p = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                SafeDestroy(p.GetComponent<Collider>());
-                p.transform.SetParent(_root.transform, false);
-                p.transform.localPosition = pos;
-                Color col = colors[i % colors.Length];
-                var mat = _game.CreateUnlitTransparent(null, col, 1f, null);
-                var rend = p.GetComponent<Renderer>();
-                rend.sharedMaterial = mat;
-                float a = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-                float spd = UnityEngine.Random.Range(0.7f, 1.8f);
-                _particles.Add(new ParticleRt
-                {
-                    tr = p.transform,
-                    rend = rend,
-                    mat = mat,
-                    vel = new Vector3(Mathf.Cos(a) * spd, UnityEngine.Random.Range(1.4f, 2.8f), Mathf.Sin(a) * spd),
-                    age = 0f,
-                    life = UnityEngine.Random.Range(0.65f, 1.15f),
-                    baseScale = UnityEngine.Random.Range(0.11f, 0.19f),
-                    gravity = 3.8f,
-                    spin = UnityEngine.Random.Range(-180f, 180f),
-                    color = col,
-                });
+                _fx?.Tick(dt, 0.25f + i * dt, null, camRot);
             }
         }
 
@@ -814,29 +910,12 @@ namespace Schloss
                 if (_sleepStarTimer <= 0f)
                 {
                     _sleepStarTimer = 1.1f;
-                    SpawnBurst(new Vector3(-0.35f, 1.55f, -0.90f), 3, new[] { Palette.GoldAccent, Palette.StarTint, Palette.FlowerPink });
+                    SpawnBurst(new Vector3(-0.35f, 1.55f, -0.90f), 4, new[] { Palette.GoldAccent, Palette.StarTint, Palette.FlowerPink }, ParticleKind.Sparkle);
                 }
             }
 
-            // Update particles
-            for (int i = _particles.Count - 1; i >= 0; i--)
-            {
-                var p = _particles[i];
-                p.age += dt;
-                if (p.age >= p.life)
-                {
-                    SafeDestroy(p.mat);
-                    if (p.tr != null) SafeDestroy(p.tr.gameObject);
-                    _particles.RemoveAt(i);
-                    continue;
-                }
-                p.vel.y -= p.gravity * dt;
-                p.tr.localPosition += p.vel * dt;
-                float f = 1f - p.age / p.life;
-                p.tr.localScale = Vector3.one * (p.baseScale * f);
-                Color c = p.color; c.a = f;
-                if (p.mat.HasProperty("_BaseColor")) p.mat.SetColor("_BaseColor", c);
-            }
+            Quaternion camRot = _mainCam != null ? _mainCam.transform.rotation : Quaternion.identity;
+            _fx?.Tick(dt, Time.time, null, camRot);
 
             UpdateCharacters(dt);
         }
@@ -852,7 +931,11 @@ namespace Schloss
             if (dist > 0.08f)
             {
                 float step = Mathf.Min(dist, 2.8f * dt);
-                _heroPos += diff.normalized * step;
+                Vector3 nextPos = _heroPos + diff.normalized * step;
+                bool allowBed = _onBed || (_pendingHit == DollhouseHitKind.Bed && dist < 1.35f);
+                nextPos = ResolveWalkPos(nextPos, allowBed);
+                if (!allowBed) nextPos.y = 0f;
+                _heroPos = nextPos;
                 _heroDir = new Vector3(diff.x, 0f, diff.z);
                 if (_heroDir.sqrMagnitude < 0.001f) _heroDir = new Vector3(0f, 0f, 1f);
                 _walkPhase += dt * 10f;
@@ -887,22 +970,28 @@ namespace Schloss
                 if (_pTorso != null) _pTorso.localPosition = _pTorsoBasePos + new Vector3(0f, moving ? Mathf.Abs(Mathf.Sin(_walkPhase)) * 0.04f : Mathf.Sin(Time.time * 2.4f) * 0.012f, 0f);
             }
 
-            // Companion follows cheerfully beside/behind
-            Vector3 cTgt = _heroPos + new Vector3(-0.92f, _onBed ? 0f : 0f, 0.25f);
-            cTgt.x = Mathf.Clamp(cTgt.x, -2.5f, 2.5f);
-            cTgt.z = Mathf.Clamp(cTgt.z, -1.7f, 2.1f);
+            // Companion follows cheerfully beside/behind while respecting furniture footprints
+            Vector3 cTgt = ResolveWalkPos(_heroPos + new Vector3(-0.92f, 0f, 0.25f), false);
+            cTgt.y = 0f;
             Vector3 cDiff = cTgt - _compPos;
             float cDist = cDiff.magnitude;
             if (cDist > 0.14f)
             {
                 float cStep = Mathf.Min(cDist, 2.5f * dt);
-                _compPos += cDiff.normalized * cStep;
+                Vector3 nextComp = _compPos + cDiff.normalized * cStep;
+                nextComp = ResolveWalkPos(nextComp, false);
+                nextComp.y = 0f;
+                _compPos = nextComp;
                 _compDir = new Vector3(cDiff.x, 0f, cDiff.z);
                 if (_compDir.sqrMagnitude < 0.001f) _compDir = new Vector3(0f, 0f, 1f);
                 _hopPhase += dt * 10f;
             }
             else if (_compHappyTimer > 0f) _hopPhase += dt * 12f;
             else _hopPhase = 0f;
+            if (!_onBed)
+                PushOutCircle(ref _compPos, _heroPos.x, _heroPos.z, 0.68f);
+            _compPos = ResolveWalkPos(_compPos, false);
+            _compPos.y = 0f;
             if (_compHappyTimer > 0f) _compHappyTimer = Mathf.Max(0f, _compHappyTimer - dt);
 
             bool isOwley = _heroId == HeroId.Mathilda;

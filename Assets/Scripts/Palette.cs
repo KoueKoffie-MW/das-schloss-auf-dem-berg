@@ -262,7 +262,7 @@ namespace Schloss
             return bg;
         }
 
-        public static Texture2D MakeShadowTexture()
+        public static Texture2D MakeShadowTexture(float maxAlpha = 0.42f, float falloffPower = 1.0f, float flatCore = 0.0f)
         {
             const int S = 64;
             var tex = new Texture2D(S, S, TextureFormat.RGBA32, false);
@@ -275,7 +275,8 @@ namespace Schloss
                     float dx = (x - 31.5f) / 31.5f;
                     float dy = (y - 31.5f) / 31.5f;
                     float d = Mathf.Clamp01(Mathf.Sqrt(dx * dx + dy * dy));
-                    float a = Mathf.SmoothStep(0.42f, 0f, d);
+                    float t = SmoothStep01(1.0f, flatCore, d);
+                    float a = Mathf.Pow(t, falloffPower) * maxAlpha;
                     px[y * S + x] = new Color(ShadowTint.r, ShadowTint.g, ShadowTint.b, a);
                 }
             }
@@ -344,18 +345,18 @@ namespace Schloss
                     float adx = Mathf.Abs(dx);
                     float ady = Mathf.Abs(dy);
                     float r = Mathf.Sqrt(dx * dx + dy * dy);
-                    // Crisp radiant 4-point fairytale sparkle with punchy warm-gold rim & sharp bright core!
-                    float rayH = Mathf.Exp(-ady * 20f) * Mathf.Clamp01(1f - adx);
-                    float rayV = Mathf.Exp(-adx * 20f) * Mathf.Clamp01(1f - ady);
+                    // Crisp radiant 4-point fairytale sparkle with luminous warm-white core (zero muddy rim on pastel walls!)
+                    float rayH = Mathf.Exp(-ady * 22f) * Mathf.Clamp01(1f - adx);
+                    float rayV = Mathf.Exp(-adx * 22f) * Mathf.Clamp01(1f - ady);
                     float dDiag = Mathf.Min(Mathf.Abs(dx - dy), Mathf.Abs(dx + dy));
-                    float rayD = Mathf.Exp(-dDiag * 24f) * Mathf.Clamp01(1f - r * 2.1f) * 0.58f;
-                    float core = Mathf.Exp(-r * r * 26f);
-                    float goldRim = SmoothStep01(0.55f, 0.12f, r) * 0.55f;
-                    float pad = SmoothStep01(1.0f, 0.80f, r);
+                    float rayD = Mathf.Exp(-dDiag * 26f) * Mathf.Clamp01(1f - r * 2.2f) * 0.56f;
+                    float core = Mathf.Exp(-r * r * 28f);
+                    float coreGlow = Mathf.Exp(-r * r * 11f) * 0.28f;
+                    float pad = SmoothStep01(1.0f, 0.82f, r);
                     float shape = Mathf.Max(Mathf.Max(rayH, rayV), Mathf.Max(rayD, core));
-                    float a = Mathf.Clamp01(shape * 1.15f + goldRim * 0.45f) * pad;
-                    float whiteMix = Mathf.Clamp01(core * 1.35f + Mathf.Max(rayH, rayV) * 0.48f);
-                    Color c = Color.Lerp(new Color(1f, 0.72f, 0.08f, 1f), PureWhite, whiteMix);
+                    float a = Mathf.Clamp01(shape * 1.15f + coreGlow) * pad;
+                    float whiteMix = Mathf.Clamp01(core * 1.25f + shape * 0.60f);
+                    Color c = Color.Lerp(new Color(1f, 0.97f, 0.90f, 1f), PureWhite, whiteMix);
                     c.a = a;
                     px[y * size + x] = c;
                 }
@@ -394,19 +395,18 @@ namespace Schloss
                     float nx = (x - half) / (half * 0.78f);
                     float ny = (y - half) / (half * 0.78f) + 0.46f;
                     float d = SdHeartIQ(new Vector2(nx, ny));
-                    float inside = SmoothStep01(0.055f, -0.025f, d);
-                    float halo = SmoothStep01(0.24f, 0.0f, d) * 0.22f;
-                    if (inside <= 0.001f && halo <= 0.001f)
+                    float inside = SmoothStep01(0.035f, -0.025f, d);
+                    if (inside <= 0.001f)
                     {
                         px[y * size + x] = new Color(1f, 0.85f, 0.92f, 0f);
                         continue;
                     }
-                    // Glossy toybox shading + crisp upper-left specular dot
+                    // Glossy toybox shading + crisp upper-left specular dot (zero muddy outer halo!)
                     float spec = Mathf.Exp(-((nx + 0.24f) * (nx + 0.24f) + (ny - 0.74f) * (ny - 0.74f)) * 18f);
                     float grad = Mathf.Clamp01(ny * 0.85f);
                     float core = SmoothStep01(0.02f, -0.22f, d);
-                    Color baseCol = Color.Lerp(new Color(0.92f, 0.62f, 0.76f, 1f), PureWhite, grad * 0.22f + core * 0.14f + spec * 0.82f);
-                    baseCol.a = Mathf.Clamp01(Mathf.Max(inside * 0.98f, halo));
+                    Color baseCol = Color.Lerp(new Color(1f, 0.82f, 0.90f, 1f), PureWhite, grad * 0.24f + core * 0.16f + spec * 0.82f);
+                    baseCol.a = inside * 0.98f;
                     px[y * size + x] = baseCol;
                 }
             }

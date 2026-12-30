@@ -748,23 +748,40 @@ namespace Schloss.Editor
                 hud.PreviewShowSplashForCapture(cam);
                 RenderWithHud(cam, hud, w, h, "Builds/verify_hud_splash_picker.png");
 
-                // 5b. Live 3D Cutaway Castle Dollhouse captures (Salon, Tea Party, Bedroom)
+                // 5b. Live 3D Cutaway Castle Dollhouse captures (Salon, Tea Party, Bedroom) & #17 checks
                 ctrl.SetDollhouseOpen(true, DollhouseRoom.Salon);
+                if (GameObject.Find("SkyGradientBackdrop") != null)
+                    throw new Exception("VerifySceneRender FAIL: #17 SkyGradientBackdrop remained active inside Dollhouse");
                 if (camRig != null) camRig.SnapImmediate();
                 hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Salon);
                 RenderWithHud(cam, hud, w, h, "Builds/verify_dollhouse_salon.png");
 
                 ctrl.SwitchDollhouseRoom(DollhouseRoom.Tea);
+                if (ctrl.Dollhouse != null)
+                {
+                    Vector3 blockedTea = ctrl.Dollhouse.ResolveWalkPos(new Vector3(0.05f, 0f, -0.35f));
+                    if (Vector2.Distance(new Vector2(blockedTea.x, blockedTea.z), new Vector2(0.05f, -0.35f)) < 1.0f)
+                        throw new Exception($"VerifySceneRender FAIL: #17 TeaTable collision failed ({blockedTea})");
+                    ctrl.Dollhouse.PreviewTeaBurstForCapture();
+                }
                 if (camRig != null) camRig.SnapImmediate();
                 hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Tea);
                 RenderWithHud(cam, hud, w, h, "Builds/verify_dollhouse_tea.png");
 
                 ctrl.SwitchDollhouseRoom(DollhouseRoom.Bedroom);
+                if (ctrl.Dollhouse != null)
+                {
+                    Vector3 blockedBed = ctrl.Dollhouse.ResolveWalkPos(new Vector3(-0.55f, 0f, -0.95f), false);
+                    if (Mathf.Abs(blockedBed.x - (-0.55f)) < 1.2f && Mathf.Abs(blockedBed.z - (-0.95f)) < 0.9f)
+                        throw new Exception($"VerifySceneRender FAIL: #17 Bed collision failed ({blockedBed})");
+                }
                 if (camRig != null) camRig.SnapImmediate();
                 hud.PreviewShowDollhouseHudForCapture(cam, DollhouseRoom.Bedroom);
                 RenderWithHud(cam, hud, w, h, "Builds/verify_dollhouse_bedroom.png");
 
                 ctrl.SetDollhouseOpen(false);
+                if (GameObject.Find("SkyGradientBackdrop") == null)
+                    throw new Exception("VerifySceneRender FAIL: #17 SkyGradientBackdrop was not restored after closing Dollhouse");
 
                 // 6. Verify Castle 3D, 6 Dollhouse furniture FBXs, and 16 kept sprites imported cleanly
                 string[] requiredModels =
