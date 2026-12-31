@@ -536,49 +536,72 @@ namespace Schloss.Editor
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Palette.UiPinkSoft;
 
+            static void PreparePortraitStage(DioramaGameController c)
+            {
+                c.PreviewClearAmbientBubbles();
+                var arch = GameObject.Find("Prop_rf_arch");
+                if (arch != null) arch.SetActive(false);
+                var fairy = GameObject.Find("Creature_rf_fairy");
+                if (fairy != null) fairy.SetActive(false);
+            }
+
             try
             {
-                // 1. Hero card portrait: Ansunet + Hobbi
+                ctrl.PreviewSetTimeOfDay(TimeOfDay.Morning);
+
+                // 1. Hero card portrait: Ansunet + Hobbi (consistent 3/4 portrait angle, zero arch/fountain tangent)
                 ctrl.PreviewSetHero(HeroId.Ansunet);
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                PreparePortraitStage(ctrl);
+                ctrl.PreviewPlaceHero(4.35f, 7.2f, 1, -0.84f, 0.08f);
                 ctrl.PreviewFaceCharactersFront();
                 Vector3 aPos = ctrl.GetAnsunetWorldPosition();
                 Vector3 hPos = ctrl.GetHobbiWorldPosition();
-                Vector3 midA = (aPos + hPos) * 0.5f + Vector3.up * 0.72f;
-                cam.transform.position = midA + new Vector3(0.45f, 0.28f, 2.55f);
+                Vector3 midA = Vector3.Lerp(aPos, hPos, 0.52f) + Vector3.up * 0.72f;
+                cam.transform.position = midA + new Vector3(-0.98f, 0.24f, 2.95f);
                 cam.transform.LookAt(midA);
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, 512, 512, Path.Combine(outDir, "hero_card_ansunet.png"));
 
                 // 2. Ansunet unified 3D studio wardrobe portraits for all 6 outfits
                 foreach (OutfitId oid in DioramaLevels.AllOutfits)
                 {
                     ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, oid);
+                    PreparePortraitStage(ctrl);
+                    ctrl.PreviewPlaceHero(4.0f, 7.2f, 1, 2.40f, 0.0f);
                     ctrl.PreviewFaceCharactersFront();
                     Vector3 ap = ctrl.GetAnsunetWorldPosition() + Vector3.up * 0.78f;
-                    cam.transform.position = ap + new Vector3(0.32f, 0.24f, 2.75f);
+                    cam.transform.position = ap + new Vector3(-0.92f, 0.22f, 3.05f);
                     cam.transform.LookAt(ap);
+                    ctrl.PositionSkyBackdrop();
                     RenderToPng(cam, 512, 512, Path.Combine(outDir, $"ansunet_{oid}.png"));
                 }
 
-                // 3. Hero card portrait: Mathilda + Owley
+                // 3. Hero card portrait: Mathilda + Owley (matched framing to Ansunet card, full Owley wings unclipped)
                 ctrl.PreviewSetHero(HeroId.Mathilda);
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                PreparePortraitStage(ctrl);
+                ctrl.PreviewPlaceHero(4.38f, 7.2f, 1, -0.88f, 0.08f);
                 ctrl.PreviewFaceCharactersFront();
                 Vector3 mPos = ctrl.GetAnsunetWorldPosition();
                 Vector3 oPos = ctrl.GetHobbiWorldPosition();
-                Vector3 midM = (mPos + oPos) * 0.5f + Vector3.up * 0.76f;
-                cam.transform.position = midM + new Vector3(0.45f, 0.28f, 2.55f);
+                Vector3 midM = Vector3.Lerp(mPos, oPos, 0.54f) + Vector3.up * 0.72f;
+                cam.transform.position = midM + new Vector3(-0.98f, 0.24f, 3.05f);
                 cam.transform.LookAt(midM);
+                ctrl.PositionSkyBackdrop();
                 RenderToPng(cam, 512, 512, Path.Combine(outDir, "hero_card_mathilda.png"));
 
                 // 4. Mathilda unified 3D studio wardrobe portraits for all 6 outfits
                 foreach (OutfitId oid in DioramaLevels.AllOutfits)
                 {
                     ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, oid);
+                    PreparePortraitStage(ctrl);
+                    ctrl.PreviewPlaceHero(4.0f, 7.2f, 1, 2.40f, 0.0f);
                     ctrl.PreviewFaceCharactersFront();
                     Vector3 mp = ctrl.GetAnsunetWorldPosition() + Vector3.up * 0.80f;
-                    cam.transform.position = mp + new Vector3(0.32f, 0.24f, 2.75f);
+                    cam.transform.position = mp + new Vector3(-0.92f, 0.22f, 3.12f);
                     cam.transform.LookAt(mp);
+                    ctrl.PositionSkyBackdrop();
                     RenderToPng(cam, 512, 512, Path.Combine(outDir, $"mathilda_{oid}.png"));
                 }
 

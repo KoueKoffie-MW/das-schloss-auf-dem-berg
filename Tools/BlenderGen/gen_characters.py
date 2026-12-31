@@ -392,37 +392,38 @@ def build_mathilda():
 
 
 def build_hobbi():
-    """Plush 3D bunny Hobbi wrapped seamlessly in the recolored REAL pink-and-blue zebra skin!"""
+    """Plush 3D bunny Hobbi wrapped strictly in 2-color pink & sky-blue zebra fur (no white fur)."""
     c3d.reset_scene()
 
     zebra_m = c3d.make_mat("HobbiZebra", roughness=0.72, tex_name="tex_hobbi_zebra.png")
     pink_in = c3d.make_mat("HobbiInnerEar", c3d.hex_rgba("#FF95CB"), roughness=0.66)
     nose_m = c3d.make_mat("HobbiNose", c3d.hex_rgba("#FF5BA3"), roughness=0.42)
     eye_m = c3d.make_mat("EyeDark", c3d.hex_rgba("#1A1424"), roughness=0.10)
-    white_m = c3d.make_mat("FluffWhite", c3d.hex_rgba("#FFF9FC"), roughness=0.76)
+    eye_shine_m = c3d.make_mat("EyeShine", c3d.hex_rgba("#FFFFFF"), roughness=0.10)
 
     root = c3d.make_empty("Root", (0, 0, 0))
     body = c3d.make_empty("Body", (0, 0, 0.0), parent=root)
 
-    # Plump organic plush torso & oversized cute head with SEAMLESS spherical UVs
+    # Plump organic plush torso & oversized cute head with SEAMLESS tilted spherical UVs (zero crown pole pinch)
     b_mesh = c3d.make_sphere("TorsoMesh", 0.245, (0, 0.02, 0.255), zebra_m, parent=body, segments=32, rings=24, scale=(1.02, 1.15, 0.96))
-    c3d.project_spherical_uv(b_mesh, 1.35, 1.1)
+    c3d.project_spherical_uv(b_mesh, 1.35, 1.1, tilt_x_deg=20.0)
     h_mesh = c3d.make_sphere("HeadMesh", 0.238, (0, -0.055, 0.515), zebra_m, parent=body, segments=32, rings=24, scale=(1.09, 1.0, 0.96))
-    c3d.project_spherical_uv(h_mesh, 1.25, 1.0)
+    c3d.project_spherical_uv(h_mesh, 1.25, 1.0, tilt_x_deg=42.0)
     # Soft plump cheek puffs blending seamlessly into muzzle
     for side in (-1, 1):
         chk = c3d.make_sphere(f"Haunch_{side}", 0.145, (side * 0.16, 0.12, 0.19), zebra_m, parent=body, segments=18, rings=14, scale=(0.88, 1.12, 0.95))
-        c3d.project_spherical_uv(chk, 0.8, 0.8)
+        c3d.project_spherical_uv(chk, 0.8, 0.8, tilt_x_deg=25.0)
 
     # Shiny expressive bunny eyes with dual catchlights + rosy cheeks
     for side in (-1, 1):
         c3d.make_sphere(f"Eye_{side}", 0.046, (side * 0.112, -0.268, 0.535), eye_m, parent=body, segments=14, rings=12)
-        c3d.make_sphere(f"EyeHiA_{side}", 0.017, (side * 0.096, -0.306, 0.556), white_m, parent=body, segments=10, rings=8)
-        c3d.make_sphere(f"EyeHiB_{side}", 0.008, (side * 0.122, -0.304, 0.520), white_m, parent=body, segments=8, rings=6)
+        c3d.make_sphere(f"EyeHiA_{side}", 0.017, (side * 0.096, -0.306, 0.556), eye_shine_m, parent=body, segments=10, rings=8)
+        c3d.make_sphere(f"EyeHiB_{side}", 0.008, (side * 0.122, -0.304, 0.520), eye_shine_m, parent=body, segments=8, rings=6)
         c3d.make_sphere(f"Cheek_{side}", 0.048, (side * 0.162, -0.235, 0.462), pink_in, parent=body, segments=12, rings=8, scale=(1.25, 0.42, 0.72))
 
-    # Cute sculpted pink button nose & tiny muzzle cushion
-    c3d.make_sphere("Muzzle", 0.072, (0, -0.258, 0.462), white_m, parent=body, segments=16, rings=12, scale=(1.35, 0.72, 0.82))
+    # Cute sculpted pink button nose & zebra-striped muzzle cushion (zero white fur)
+    muzzle = c3d.make_sphere("Muzzle", 0.072, (0, -0.258, 0.462), zebra_m, parent=body, segments=16, rings=12, scale=(1.35, 0.72, 0.82))
+    c3d.project_spherical_uv(muzzle, 0.55, 0.55, tilt_x_deg=-25.0)
     c3d.make_sphere("Nose", 0.036, (0, -0.304, 0.482), nose_m, parent=body, segments=12, rings=10, scale=(1.28, 0.82, 0.82))
 
     # Long expressive zebra bunny ears with sculpted pink inner-ear cups
@@ -433,14 +434,17 @@ def build_hobbi():
         c3d.make_sphere(f"{name}_In", 0.062, (side * 0.032, -0.015, 0.19), pink_in, parent=ear, segments=14, rings=10, scale=(0.56, 0.22, 1.85))
         ear.rotation_euler = (-0.10, side * 0.18, 0)
 
-    # Multi-puff fluffy cotton tail
+    # Multi-puff zebra-striped fluffy tail (zero white fur)
     tail = c3d.make_empty("Tail", (0, 0.28, 0.22), parent=body)
-    c3d.make_sphere("TailPuffC", 0.105, (0, 0.05, 0.0), white_m, parent=tail, segments=16, rings=12)
-    c3d.make_sphere("TailPuffU", 0.072, (0, 0.03, 0.075), white_m, parent=tail, segments=12, rings=8)
+    tail_c = c3d.make_sphere("TailPuffC", 0.105, (0, 0.05, 0.0), zebra_m, parent=tail, segments=16, rings=12)
+    c3d.project_spherical_uv(tail_c, 0.65, 0.65)
+    tail_u = c3d.make_sphere("TailPuffU", 0.072, (0, 0.03, 0.075), zebra_m, parent=tail, segments=12, rings=8)
+    c3d.project_spherical_uv(tail_u, 0.55, 0.55)
 
-    # Cute plush paws touching ground (Z = 0)
+    # Cute plush zebra-striped paws touching ground (Z = 0, zero white fur)
     for name, loc in [("PawFL", (-0.12, -0.17, 0.055)), ("PawFR", (0.12, -0.17, 0.055)), ("PawBL", (-0.17, 0.12, 0.065)), ("PawBR", (0.17, 0.12, 0.065))]:
-        c3d.make_sphere(name, 0.078, loc, white_m, parent=body, segments=14, rings=10, scale=(0.92, 1.38, 0.72))
+        paw = c3d.make_sphere(name, 0.078, loc, zebra_m, parent=body, segments=14, rings=10, scale=(0.92, 1.38, 0.72))
+        c3d.project_spherical_uv(paw, 0.60, 0.60)
 
     c3d.export_unity_fbx("hobbi_3d.fbx")
 

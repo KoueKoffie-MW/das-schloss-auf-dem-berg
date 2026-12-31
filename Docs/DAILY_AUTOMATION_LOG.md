@@ -1,5 +1,24 @@
 # Daily Overnight Automation Log — *Das Schloss auf dem Berg*
 
+## 2026-12-31 — Fixed #19: Remove white fur parts on 3D Hobbi & fix portrait framing
+
+- **Mode:** Mode A (selected oldest `priority:high` open issue `#19`).
+- **Implemented:**
+  - **Hobbi Strictly 2-Color Zebra Fur (`Tools/BlenderGen/gen_characters.py`, `Tools/BlenderGen/common_3d.py`, `Assets/Resources/Models/hobbi_3d.fbx`):**
+    - Removed `FluffWhite` material from `build_hobbi()` (retaining only `EyeShine` for tiny glossy eye catchlights, matching `build_owley()`).
+    - Applied `zebra_m` (`tex_hobbi_zebra.png`, strictly `#FF85C4` pink & `#32AEFF` sky-blue) with clean spherical UVs to `Muzzle`, `TailPuffC`, `TailPuffU`, and `PawFL..PawBR`.
+    - Added optional `tilt_x_deg` to `common_3d.project_spherical_uv()` so Hobbi's `HeadMesh` (`+42°`), `TorsoMesh` (`+20°`), and `Muzzle` (`-25°`) tuck UV poles cleanly out of primary sightlines with smooth crown/paw zebra striping.
+  - **Character & Splash Portrait Framing (`Assets/Editor/SchlossSceneBuilder.cs`, `Assets/Resources/Sprites/hero_card_*.png`, `ansunet_*.png`, `mathilda_*.png`):**
+    - Updated `RenderCharacterPortraits()` to place characters cleanly on the unobstructed front pathway (`PreviewPlaceHero`), clear ambient bubbles (`PreviewClearAmbientBubbles`), and hide foreground `Prop_rf_arch` + `Creature_rf_fairy` during studio capture.
+    - Used a matched 3/4 portrait camera angle (`new Vector3(-0.98f, 0.24f, 2.95f/3.05f)`) so `hero_card_ansunet.png` and `hero_card_mathilda.png` match symmetrically side-by-side in the Splash Picker, Owley's full outstretched wings fit unclipped with generous margins, Ansunet's `'Ansunet'` + MATLAB logo + blue Simscape sleeve patch read clearly, and the background Rose Fountain sits off-center without head/crown tangents.
+    - Regenerated all 14 unified 3D portrait PNGs (`hero_card_ansunet`, `hero_card_mathilda`, and all 6 outfit cards each for Ansunet and Mathilda).
+- **Verification & Gates:**
+  - **Independent Visual Critic (Round 2):** **PASS** across all 5 categories (`9.3 / 8.7 / 9.4 / 8.8 / 9.1`, all `>= 8.0`).
+  - `SetupProjectAndBuildScene`: PASS (`Logs/issue19-r2-setup.log`)
+  - `VerifySceneRender`: PASS (`Logs/issue19-r2-verify.log`, `worldChildren=178`, `sprites=16`, `androidTV=true`)
+  - `BuildAndroidApk`: PASS (`Logs/issue19-gate-apk.log`, `Builds/DasSchlossAufDemBerg.apk`, `52,150,056` bytes)
+  - Published `--latest` GitHub Release `v2.2.3` attaching `DasSchlossAufDemBerg-v2.2.3.apk`.
+
 ## 2026-12-30 — Fixed #17: Fix SkyGradientBackdrop leak into 3D Dollhouse & polish Dollhouse corner seams, particles, and furniture collision
 
 - **Mode:** Mode A (selected oldest `priority:high` open issue `#17`).

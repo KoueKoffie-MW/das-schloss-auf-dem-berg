@@ -782,19 +782,23 @@ def project_front_uv(obj, x_range, z_range):
                 uv_layer[li].uv = (u, w)
 
 
-def project_spherical_uv(obj, repeat_u=1.0, repeat_v=1.0):
+def project_spherical_uv(obj, repeat_u=1.0, repeat_v=1.0, tilt_x_deg=0.0):
     """Seamless spherical UV unwrap so photographic animal fur wraps organically with no box seams."""
     mesh = obj.data
     if not mesh.uv_layers:
         mesh.uv_layers.new(name="UVMap")
     uv_layer = mesh.uv_layers.active.data
+    rad = math.radians(tilt_x_deg)
+    ct, st = math.cos(rad), math.sin(rad)
     for poly in mesh.polygons:
         us = []
         vs = []
         for li in poly.loop_indices:
             v = mesh.vertices[mesh.loops[li].vertex_index].co.normalized()
-            u = (math.atan2(v.x, -v.y) / (2.0 * math.pi) + 0.5) * repeat_u
-            w = (math.asin(max(-1.0, min(1.0, v.z))) / math.pi + 0.5) * repeat_v
+            vy = v.y * ct - v.z * st
+            vz = v.y * st + v.z * ct
+            u = (math.atan2(v.x, -vy) / (2.0 * math.pi) + 0.5) * repeat_u
+            w = (math.asin(max(-1.0, min(1.0, vz))) / math.pi + 0.5) * repeat_v
             us.append(u)
             vs.append(w)
         # Prevent UV wrap-around stretching across the back seam
