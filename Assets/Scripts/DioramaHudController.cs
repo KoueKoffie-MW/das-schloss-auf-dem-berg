@@ -34,6 +34,10 @@ namespace Schloss
         private Sprite _iconOrbitL;
         private Sprite _iconOrbitR;
         private Sprite _cardUnselectedSprite;
+        private Sprite _portraitMaskSprite;
+        private Sprite _portraitFramePinkSprite;
+        private Sprite _portraitFrameGoldSprite;
+        private Sprite _portraitFrameSoftSprite;
         private readonly Dictionary<HeroId, GameObject> _splashCheckBadges = new Dictionary<HeroId, GameObject>();
         private Sprite _iconBridgeSprite;
         private Sprite _iconFlower;
@@ -117,6 +121,7 @@ namespace Schloss
         private DioramaId _celebratedIsland;
         private GameObject _dressBanner;
         private Image _dressBannerImg;
+        private Button _dressDismissBtn;
         private float _dressBannerTimer;
 
         private Text _roseCountText;
@@ -168,6 +173,10 @@ namespace Schloss
             _circleGoldSprite = Palette.MakeRoundedSprite(64, 30f, Palette.UiCrownEmpty, Palette.GoldAccent, 4f);
             _cardSprite       = Palette.MakeRoundedSprite(64, 22f, Palette.UiCream, Palette.PureWhite, 4f);
             _cardUnselectedSprite = Palette.MakeRoundedSprite(64, 22f, Palette.UiCream, new Color(0.90f, 0.66f, 0.78f, 1f), 3.5f);
+            _portraitMaskSprite = Palette.MakeRoundedSprite(64, 20f, Palette.UiCream, Palette.UiCream, 0f);
+            _portraitFramePinkSprite = Palette.MakeRoundedSprite(64, 20f, new Color(Palette.UiPinkMid.r, Palette.UiPinkMid.g, Palette.UiPinkMid.b, 0f), Palette.UiPinkMid, 3.8f);
+            _portraitFrameGoldSprite = Palette.MakeRoundedSprite(64, 20f, new Color(Palette.GoldAccent.r, Palette.GoldAccent.g, Palette.GoldAccent.b, 0f), Palette.GoldAccent, 4.2f);
+            _portraitFrameSoftSprite = Palette.MakeRoundedSprite(64, 20f, new Color(Palette.CastleTrim.r, Palette.CastleTrim.g, Palette.CastleTrim.b, 0f), Palette.CastleTrim, 3.2f);
             _btnPinkSprite    = Palette.MakeRoundedSprite(64, 28f, Palette.UiPinkMid, Palette.PureWhite, 4f);
             _toyFillSprite    = Palette.MakeRoundedSprite(64, 30f, Palette.PureWhite, Palette.PureWhite, 3.5f);
             _toyGlowRingSprite = Palette.MakeRingSprite(72, 6f);
@@ -249,8 +258,8 @@ namespace Schloss
             if (_dressBannerTimer > 0f)
             {
                 _dressBannerTimer -= Time.unscaledDeltaTime;
-                if (_dressBannerTimer <= 0f && _dressBanner != null)
-                    _dressBanner.SetActive(false);
+                if (_dressBannerTimer <= 0f)
+                    DismissDressBanner();
             }
             if (_resetArmed)
             {
@@ -319,10 +328,8 @@ namespace Schloss
                 _splashHeroImgs[captured] = hBtn.GetComponent<Image>();
 
                 var portSp = LoadSprite(sprites[i]) ?? LoadSprite("icon-512");
-                var port = MakeImage("Portrait", hBtn.transform, portSp, Palette.PureWhite, false);
-                port.preserveAspect = true;
-                port.raycastTarget = false;
-                SetRect(port.rectTransform, new Vector2(0.5f, 0.58f), new Vector2(0.5f, 0.58f), Vector2.zero, new Vector2(182f, 182f));
+                var port = MakeFramedPortrait("PortraitFrame", hBtn.transform, new Vector2(0.5f, 0.58f), new Vector2(182f, 182f), _portraitFramePinkSprite, Palette.PureWhite);
+                port.sprite = portSp;
 
                 var lbl = MakeText("Label", hBtn.transform, labels[i], 20, Palette.UiPinkDeep, FontStyle.Bold);
                 lbl.raycastTarget = false;
@@ -675,9 +682,7 @@ namespace Schloss
             var starR = MakeImage("StarR", card.transform, _iconStar, Palette.GoldAccent, false);
             SetRect(starR.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(68f, -48f), new Vector2(36f, 36f));
 
-            _celebrationHeroImg = MakeImage("HeroPortrait", card.transform, null, Palette.PureWhite, false);
-            _celebrationHeroImg.preserveAspect = true;
-            SetRect(_celebrationHeroImg.rectTransform, new Vector2(0.5f, 0.54f), new Vector2(0.5f, 0.54f), Vector2.zero, new Vector2(188f, 188f));
+            _celebrationHeroImg = MakeFramedPortrait("HeroPortraitFrame", card.transform, new Vector2(0.5f, 0.54f), new Vector2(190f, 190f), _portraitFrameGoldSprite, Palette.PureWhite);
 
             // Big icon-driven Next Island / Enter Castle button
             _celebNextBtn = MakeButton("NextIslandBtn", card.transform, _btnPinkSprite, "", 16, Palette.PureWhite, () =>
@@ -714,13 +719,15 @@ namespace Schloss
         {
             _celebratedIsland = id;
             if (_celebrationModal == null) return;
+            if (_dressBanner != null) _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
             string prefix = (_game != null && _game.SelectedHero == HeroId.Mathilda) ? "mathilda_" : "ansunet_";
             var outfit = _game != null ? _game.GetSnapshot().equippedOutfit : OutfitId.crown_gown;
             _celebrationHeroImg.sprite = LoadSprite(prefix + outfit) ?? LoadSprite(prefix + "starter");
             if (_celebrationNextIcon != null)
                 _celebrationNextIcon.sprite = id == DioramaId.RoseFountain ? _iconRainbow : id == DioramaId.RainbowElevator ? _iconCastle : _iconDoor;
             _celebrationModal.SetActive(true);
-            if (_game != null) _game.ModalOpen = true;
+            SyncModalOpen();
             RefreshFocusTarget();
         }
 
@@ -730,17 +737,27 @@ namespace Schloss
             Stretch(_dressBanner.GetComponent<RectTransform>());
             _dressBanner.SetActive(false);
 
-            var card = MakeImage("Card", _dressBanner.transform, _cardSprite, Palette.PureWhite, true);
-            SetRect(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(300f, 340f));
+            // Tap anywhere on backdrop to dismiss the dress unlock banner immediately.
+            var backdropBtn = _dressBanner.AddComponent<Button>();
+            backdropBtn.targetGraphic = _dressBanner.GetComponent<Image>();
+            backdropBtn.transition = Selectable.Transition.None;
+            backdropBtn.onClick.AddListener(DismissDressBanner);
 
-            _dressBannerImg = MakeImage("Portrait", card.transform, null, Palette.PureWhite, false);
-            _dressBannerImg.preserveAspect = true;
-            SetRect(_dressBannerImg.rectTransform, new Vector2(0.5f, 0.52f), new Vector2(0.5f, 0.52f), Vector2.zero, new Vector2(220f, 240f));
+            var card = MakeImage("Card", _dressBanner.transform, _cardSprite, Palette.PureWhite, true);
+            SetRect(card.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(316f, 368f));
+
+            _dressBannerImg = MakeFramedPortrait("PortraitFrame", card.transform, new Vector2(0.5f, 0.59f), new Vector2(214f, 214f), _portraitFramePinkSprite, Palette.PureWhite);
+
+            _dressDismissBtn = MakeIconButton("DismissBtn", card.transform, _btnPinkSprite, _iconCheck, 30f, Palette.PureWhite, DismissDressBanner);
+            SetRect(_dressDismissBtn.GetComponent<RectTransform>(), new Vector2(0.5f, 0.14f), new Vector2(0.5f, 0.14f), Vector2.zero, new Vector2(124f, 54f));
+            AddAdaptiveBadge(_dressDismissBtn.transform, "A", "OK", Palette.Hex("#22C55E"), new Vector2(8f, 6f));
         }
 
         private void OpenWardrobe()
         {
             if (_game == null) return;
+            if (_dressBanner != null) _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
             for (int i = _wardrobeGrid.childCount - 1; i >= 0; i--)
                 Destroy(_wardrobeGrid.GetChild(i).gameObject);
 
@@ -761,21 +778,22 @@ namespace Schloss
                 card.interactable = ok;
                 _wardOutfitBtns.Add(card);
                 var sp = LoadSprite(heroPrefix + outfit) ?? LoadSprite("ansunet_" + outfit);
-                var img = MakeImage("Portrait", card.transform, sp, ok ? Palette.PureWhite : Palette.UiOverlayShade, false);
-                img.preserveAspect = true;
-                Stretch(img.rectTransform, 14f);
+                var img = MakeFramedPortrait("PortraitFrame", card.transform, new Vector2(0.5f, 0.5f), new Vector2(128f, 128f), _portraitFrameSoftSprite, ok ? Palette.PureWhite : Palette.UiOverlayShade);
+                img.sprite = sp;
             }
             _wardrobeModal.SetActive(true);
-            _game.ModalOpen = true;
+            SyncModalOpen();
             RefreshFocusTarget();
         }
 
         private void OpenParentModal()
         {
             if (_game == null) return;
+            if (_dressBanner != null) _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
             ApplySnapshot(_game.GetSnapshot());
             _parentModal.SetActive(true);
-            _game.ModalOpen = true;
+            SyncModalOpen();
             RefreshFocusTarget();
         }
 
@@ -783,12 +801,15 @@ namespace Schloss
         {
             if (_hudPanel != null) _hudPanel.SetActive(false);
             if (_celebrationModal != null) _celebrationModal.SetActive(false);
+            if (_dressBanner != null) _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
             _hudFocusActive = false;
             _dollFocusActive = false;
             _dollhouseModal.SetActive(true);
             _game?.SetDollhouseOpen(true, DollhouseRoom.Salon);
             UpdateDollTabVisuals(DollhouseRoom.Salon);
             _game?.Audio?.PlayVoice("castle_inside", true);
+            SyncModalOpen();
             RefreshFocusTarget();
         }
 
@@ -811,7 +832,9 @@ namespace Schloss
             if (_wardrobeModal != null) _wardrobeModal.SetActive(false);
             if (_parentModal != null) _parentModal.SetActive(false);
             if (_celebrationModal != null) _celebrationModal.SetActive(false);
-            if (_game != null) _game.ModalOpen = false;
+            if (_dressBanner != null) _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
+            SyncModalOpen();
             // Closing Wardrobe while inside Dollhouse keeps the player inside the Dollhouse!
             if (wasInDollhouse && _game != null && _game.DollhouseOpen)
             {
@@ -827,10 +850,28 @@ namespace Schloss
 
         private void ShowDressBanner(OutfitId id)
         {
+            if (IsCelebrationOpen || _dressBanner == null) return;
             string prefix = (_game != null && _game.SelectedHero == HeroId.Mathilda) ? "mathilda_" : "ansunet_";
             _dressBannerImg.sprite = LoadSprite(prefix + id) ?? LoadSprite("ansunet_" + id);
             _dressBanner.SetActive(true);
             _dressBannerTimer = 2.3f;
+            SyncModalOpen();
+            RefreshFocusTarget();
+        }
+
+        private void DismissDressBanner()
+        {
+            if (_dressBanner != null && _dressBanner.activeSelf)
+                _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
+            SyncModalOpen();
+            RefreshFocusTarget();
+        }
+
+        private void SyncModalOpen()
+        {
+            if (_game != null)
+                _game.ModalOpen = IsWardrobeOpen || IsParentOpen || IsCelebrationOpen || IsDressBannerOpen;
         }
 
         public void ApplySnapshot(HudSnapshot snap)
@@ -998,6 +1039,8 @@ namespace Schloss
             if (_hudPanel != null) _hudPanel.SetActive(false);
             if (_dollhouseModal != null) _dollhouseModal.SetActive(false);
             if (_celebrationModal != null) _celebrationModal.SetActive(false);
+            if (_dressBanner != null) _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
             if (_splashPanel != null) _splashPanel.SetActive(true);
             if (_canvas != null && cam != null)
             {
@@ -1016,6 +1059,8 @@ namespace Schloss
             if (_splashPanel != null) _splashPanel.SetActive(false);
             if (_hudPanel != null) _hudPanel.SetActive(false);
             if (_celebrationModal != null) _celebrationModal.SetActive(false);
+            if (_dressBanner != null) _dressBanner.SetActive(false);
+            _dressBannerTimer = 0f;
             if (_dollhouseModal != null) _dollhouseModal.SetActive(true);
             UpdateDollTabVisuals(room);
             if (_canvas != null && cam != null)
@@ -1070,6 +1115,33 @@ namespace Schloss
             var img = go.AddComponent<Image>();
             img.color = bg;
             return go;
+        }
+
+        private Image MakeFramedPortrait(string name, Transform parent, Vector2 anchor, Vector2 size, Sprite borderSprite, Color imgTint)
+        {
+            var frameGo = new GameObject(name);
+            frameGo.transform.SetParent(parent, false);
+            var frt = frameGo.AddComponent<RectTransform>();
+            SetRect(frt, anchor, anchor, Vector2.zero, size);
+
+            var maskImg = frameGo.AddComponent<Image>();
+            maskImg.sprite = _portraitMaskSprite;
+            maskImg.type = Image.Type.Sliced;
+            maskImg.color = Palette.PureWhite;
+            maskImg.raycastTarget = false;
+            var mask = frameGo.AddComponent<Mask>();
+            mask.showMaskGraphic = true;
+
+            var port = MakeImage("Portrait", frameGo.transform, null, imgTint, false);
+            port.preserveAspect = true;
+            port.raycastTarget = false;
+            Stretch(port.rectTransform, -1f);
+
+            var border = MakeImage(name + "_Border", parent, borderSprite, Palette.PureWhite, true);
+            border.raycastTarget = false;
+            SetRect(border.rectTransform, anchor, anchor, Vector2.zero, size);
+
+            return port;
         }
 
         private Image MakeImage(string name, Transform parent, Sprite sprite, Color tint, bool sliced)
@@ -1162,8 +1234,9 @@ namespace Schloss
         public bool IsWardrobeOpen => _wardrobeModal != null && _wardrobeModal.activeSelf;
         public bool IsParentOpen => _parentModal != null && _parentModal.activeSelf;
         public bool IsCelebrationOpen => _celebrationModal != null && _celebrationModal.activeSelf;
+        public bool IsDressBannerOpen => _dressBanner != null && _dressBanner.activeSelf;
         public bool IsDollhouseOpen => _dollhouseModal != null && _dollhouseModal.activeSelf;
-        public bool IsAnyOverlayOpen => IsSplashOpen || IsWardrobeOpen || IsParentOpen || IsCelebrationOpen;
+        public bool IsAnyOverlayOpen => IsSplashOpen || IsWardrobeOpen || IsParentOpen || IsCelebrationOpen || IsDressBannerOpen;
         public bool IsFocusBarActive => (_hudFocusActive && !IsDollhouseOpen && !IsAnyOverlayOpen) || (_dollFocusActive && IsDollhouseOpen && !IsWardrobeOpen);
 
         public void ToggleMenuFocusBar()
@@ -1203,6 +1276,12 @@ namespace Schloss
         public bool HandleBackAction()
         {
             EnsureBuilt();
+            if (IsDressBannerOpen)
+            {
+                DismissDressBanner();
+                _game?.Audio?.PlayChime("tap");
+                return true;
+            }
             if (IsWardrobeOpen || IsParentOpen || IsCelebrationOpen)
             {
                 CloseModals();
@@ -1307,6 +1386,8 @@ namespace Schloss
             {
                 if (IsSplashOpen && _splashPlayBtn != null && _focusOrder.Contains(_splashPlayBtn))
                     _focusedBtn = _splashPlayBtn;
+                else if (IsDressBannerOpen && _dressDismissBtn != null && _focusOrder.Contains(_dressDismissBtn))
+                    _focusedBtn = _dressDismissBtn;
                 else if (IsCelebrationOpen && _celebNextBtn != null && _focusOrder.Contains(_celebNextBtn))
                     _focusedBtn = _celebNextBtn;
                 else
@@ -1345,6 +1426,10 @@ namespace Schloss
             {
                 TryAdd(_celebNextBtn);
                 TryAdd(_celebStayBtn);
+            }
+            else if (IsDressBannerOpen)
+            {
+                TryAdd(_dressDismissBtn);
             }
             else if (IsDollhouseOpen && _dollFocusActive)
             {

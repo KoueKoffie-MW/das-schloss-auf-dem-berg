@@ -1,5 +1,24 @@
 # Daily Overnight Automation Log — *Das Schloss auf dem Berg*
 
+## 2027-01-01 — Fixed #20: Fix Crown Finale double-modal overlap, muted celebrate voice, and portrait framing
+
+- **Mode:** Mode A (selected `priority:high` open issue `#20`).
+- **Implemented:**
+  - **Crown Finale Audio & Modal Exclusivity (`Assets/Scripts/DioramaGameController.cs`, `Assets/Scripts/DioramaAudio.cs`):**
+    - In `OpenChest()`, Crown Finale chests (`isCrownFinale == true`) still unlock and equip their finale outfit, but skip `"dress"` chime, `"dress_found"` voice, and `OnOutfitUnlocked` so `_dressBanner` never stacks underneath `_celebrationModal`.
+    - Plays `"celebrate"` voice with `interrupt: true` alongside `"fanfare"` chime so `"celebrate"` is never dropped by prior voice playback; added `DioramaAudio.LastVoiceKey` for deterministic verification.
+  - **Dress Unlock Banner Blocking & Tap/Controller Dismiss (`Assets/Scripts/DioramaHudController.cs`):**
+    - Added `IsDressBannerOpen`, included it in `IsAnyOverlayOpen` and `SyncModalOpen()` (`ModalOpen = true` while visible to block accidental world taps/drags), added full-screen backdrop tap-to-dismiss + a zero-reading checkmark dismiss button (`_dressDismissBtn`) with adaptive `A`/`OK` badge and `HandleBackAction()` support, and guarded `ShowCelebration()` / `OpenWardrobe()` / `OpenParentModal()` / `OpenDollhouse()` / `CloseModals()` to cleanly clear `_dressBanner`.
+  - **Rounded Storybook Portrait Framing (`Assets/Scripts/DioramaHudController.cs`):**
+    - Added cached rounded mask & pastel border sprites (`_portraitMaskSprite`, `_portraitFramePinkSprite`, `_portraitFrameGoldSprite`, `_portraitFrameSoftSprite`) and `MakeFramedPortrait()` (`Mask` + anti-aliased rounded border) applied across Splash hero cards, Celebration hero portrait, Dress Unlock banner, and Wardrobe outfit cards.
+  - **Automated Regression Checks (`Assets/Editor/SchlossSceneBuilder.cs`):**
+    - Extended `VerifySceneRender` with assertions verifying Splash/Celebration `Mask` components, `rf_chest_2` DressBanner `ModalOpen` locking + dismiss, and `rf_crown` Crown Finale exclusivity (`!IsDressBannerOpen && IsCelebrationOpen && LastVoiceKey == "celebrate"`).
+- **Verification & Gates:**
+  - **Independent Visual Critic:** **PASS** across all 4 categories (`9.0 / 8.3 / 8.2 / 8.8`, all `>= 8.0`).
+  - `SetupProjectAndBuildScene`: PASS (`Logs/nightly-setup.log`)
+  - `VerifySceneRender`: PASS (`Logs/nightly-verify.log`, `worldChildren=178`, `sfxCache=4`, `androidTV=true`, `tvBanner=320x180`, `sprites=16`)
+  - `BuildAndroidApk`: PASS (`Logs/nightly-apk.log`, `Builds/DasSchlossAufDemBerg.apk`, `52,152,604` bytes)
+
 ## 2026-12-31 — Fixed #19: Remove white fur parts on 3D Hobbi & fix portrait framing
 
 - **Mode:** Mode A (selected oldest `priority:high` open issue `#19`).

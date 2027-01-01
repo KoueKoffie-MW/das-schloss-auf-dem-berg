@@ -1258,6 +1258,7 @@ namespace Schloss
 
         public List<Vector2> VerifyPath(float sx, float sz, int tx, int tz) => FindPath(sx, sz, tx, tz);
         public bool IsOutfitGroupActive(OutfitId id) => _outfitGroups.TryGetValue(id, out var go) && go != null && go.activeSelf;
+        public void PreviewOpenChest(string id) => OpenChest(id);
         public void PreviewSnapSlideBlock(string id)
         {
             if (!_slides.TryGetValue(id, out var rt)) return;
@@ -2349,9 +2350,13 @@ namespace Schloss
                 bool isNew = _unlockedOutfits.Add(c.outfitId.Value);
                 _equippedOutfit = c.outfitId.Value;
                 ApplyAnsunetOutfit(_equippedOutfit);
-                _audio.PlayChime("dress");
-                _audio.PlayVoice("dress_found", true);
-                if (isNew) OnOutfitUnlocked?.Invoke(c.outfitId.Value);
+                // Crown Finale chests celebrate via the Celebration modal + fanfare instead of stacking DressBanner / dress_found.
+                if (!c.isCrownFinale)
+                {
+                    _audio.PlayChime("dress");
+                    _audio.PlayVoice("dress_found", true);
+                    if (isNew) OnOutfitUnlocked?.Invoke(c.outfitId.Value);
+                }
             }
             else
             {
@@ -2365,7 +2370,7 @@ namespace Schloss
             {
                 _completedDioramas.Add(_currentId);
                 _audio.PlayChime("fanfare");
-                _audio.PlayVoice("celebrate", false);
+                _audio.PlayVoice("celebrate", true);
                 OnIslandCompleted?.Invoke(_currentId);
             }
             SaveState();

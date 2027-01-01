@@ -16,6 +16,7 @@ namespace Schloss
         private readonly Dictionary<string, AudioClip> _sfxCache = new Dictionary<string, AudioClip>();
 
         public int CachedSfxCount => _sfxCache.Count;
+        public string LastVoiceKey { get; private set; }
 
         public bool Muted { get; private set; }
         public VoiceLang Language { get; private set; } = VoiceLang.de;
@@ -118,6 +119,7 @@ namespace Schloss
                 _voiceSource.Stop();
                 _voiceSource.clip = clip;
                 _voiceSource.Play();
+                LastVoiceKey = key;
             }
         }
 

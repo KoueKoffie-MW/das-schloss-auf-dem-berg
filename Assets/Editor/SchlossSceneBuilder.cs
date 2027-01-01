@@ -854,17 +854,38 @@ namespace Schloss.Editor
                     }
                 }
 
+                // #20 checks: DressBanner blocks/dismisses cleanly, Crown Finale skips DressBanner and plays celebrate, rounded portrait Masks present
+                if (hud.GetComponentsInChildren<UnityEngine.UI.Mask>(true).Length < 3)
+                    throw new Exception("VerifySceneRender FAIL: #20 expected rounded Mask components on Splash and Celebration portraits");
+                var audioComp = ctrl.Audio;
+                if (audioComp == null)
+                    throw new Exception("VerifySceneRender FAIL: #13 DioramaAudio missing");
+                audioComp.EnsureSources();
+                audioComp.SetMuted(false);
+
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.ResetProgress();
+                hud.HandleBackAction();
+                ctrl.PreviewOpenChest("rf_chest_2");
+                if (!hud.IsDressBannerOpen || !ctrl.ModalOpen)
+                    throw new Exception($"VerifySceneRender FAIL: #20 non-finale dress chest should open DressBanner and lock ModalOpen (banner={hud.IsDressBannerOpen}, modal={ctrl.ModalOpen})");
+                hud.HandleBackAction();
+                if (hud.IsDressBannerOpen || ctrl.ModalOpen)
+                    throw new Exception($"VerifySceneRender FAIL: #20 DressBanner did not dismiss cleanly (banner={hud.IsDressBannerOpen}, modal={ctrl.ModalOpen})");
+
+                ctrl.PreviewOpenChest("rf_crown");
+                if (hud.IsDressBannerOpen || !hud.IsCelebrationOpen || !ctrl.ModalOpen)
+                    throw new Exception($"VerifySceneRender FAIL: #20 Crown Finale chest modal mismatch (banner={hud.IsDressBannerOpen}, celeb={hud.IsCelebrationOpen}, modal={ctrl.ModalOpen})");
+                if (audioComp.LastVoiceKey != "celebrate")
+                    throw new Exception($"VerifySceneRender FAIL: #20 Crown Finale expected celebrate voice, got '{audioComp.LastVoiceKey}'");
+                hud.HandleBackAction();
+
                 // #13 checks: ResetProgress updates visual outfit & DioramaAudio caches SFX clips
                 ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.crown_gown);
                 ctrl.ResetProgress();
                 if (!ctrl.IsOutfitGroupActive(OutfitId.starter) || ctrl.IsOutfitGroupActive(OutfitId.crown_gown))
                     throw new Exception("VerifySceneRender FAIL: #13 ResetProgress did not visually restore starter outfit");
 
-                var audioComp = ctrl.Audio;
-                if (audioComp == null)
-                    throw new Exception("VerifySceneRender FAIL: #13 DioramaAudio missing");
-                audioComp.EnsureSources();
-                audioComp.SetMuted(false);
                 audioComp.PlayChime("rose");
                 int cacheAfterFirst = audioComp.CachedSfxCount;
                 audioComp.PlayChime("rose");
