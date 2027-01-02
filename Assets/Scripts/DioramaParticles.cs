@@ -34,14 +34,31 @@ namespace Schloss
             public Color color;
         }
 
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+
         private readonly List<BubbleRt> _bubbles = new List<BubbleRt>();
         private readonly List<ParticleRt> _particles = new List<ParticleRt>();
+        private readonly Material[] _kindMaterials = new Material[4];
+        private readonly MaterialPropertyBlock _mpb = new MaterialPropertyBlock();
         private readonly Action<UnityEngine.Object> _safeDestroy;
 
         private Texture2D _starTex;
         private Texture2D _heartTex;
         private Texture2D _petalTex;
         private Texture2D _dropTex;
+
+        public int ActiveParticleCount => _particles.Count;
+        public int CachedMaterialCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < _kindMaterials.Length; i++)
+                    if (_kindMaterials[i] != null) count++;
+                return count;
+            }
+        }
 
         public DioramaParticles(Action<UnityEngine.Object> safeDestroy)
         {
@@ -66,6 +83,24 @@ namespace Schloss
                 case ParticleKind.WaterDrop: return _dropTex;
                 default:                     return _starTex;
             }
+        }
+
+        private Material GetOrCreateMaterial(ParticleKind kind, Func<Texture2D, Color, float, Material> cloneTransparentUnlit)
+        {
+            int idx = (int)kind;
+            if (idx < 0 || idx >= _kindMaterials.Length) idx = 0;
+            if (_kindMaterials[idx] == null && cloneTransparentUnlit != null)
+                _kindMaterials[idx] = cloneTransparentUnlit(GetTex(kind), Color.white, 1f);
+            return _kindMaterials[idx];
+        }
+
+        private void ApplyColor(Renderer rend, Color c)
+        {
+            if (rend == null) return;
+            _mpb.Clear();
+            _mpb.SetColor(BaseColorId, c);
+            _mpb.SetColor(ColorId, c);
+            rend.SetPropertyBlock(_mpb);
         }
 
         private static ParticleKind InferKind(Color[] colors, int idx)
@@ -146,9 +181,10 @@ namespace Schloss
                 q.transform.localPosition = pos;
 
                 Color col = colors[i % colors.Length];
-                var mat = cloneTransparentUnlit(GetTex(kind), col, 1f);
+                var mat = GetOrCreateMaterial(kind, cloneTransparentUnlit);
                 var rend = q.GetComponent<Renderer>();
                 rend.sharedMaterial = mat;
+                ApplyColor(rend, col);
 
                 float a = (count > 1 ? (i / (float)count) * Mathf.PI * 2f : 0f) + UnityEngine.Random.Range(-0.28f, 0.28f);
                 float spd = kind == ParticleKind.Petal ? UnityEngine.Random.Range(0.75f, 1.75f) : UnityEngine.Random.Range(1.05f, 2.35f);
@@ -208,7 +244,6 @@ namespace Schloss
                 p.age += dt;
                 if (p.age >= p.life)
                 {
-                    _safeDestroy(p.rend != null ? p.rend.sharedMaterial : null);
                     _safeDestroy(p.tr != null ? p.tr.gameObject : null);
                     _particles.RemoveAt(i);
                     continue;
@@ -238,8 +273,7 @@ namespace Schloss
                 p.tr.localScale = Vector3.one * (p.baseScale * pop);
                 Color c = p.color;
                 c.a = Mathf.Clamp01(alpha);
-                if (p.rend != null && p.rend.sharedMaterial != null)
-                    p.rend.sharedMaterial.SetColor("_BaseColor", c);
+                ApplyColor(p.rend, c);
             }
         }
 
@@ -247,7 +281,6 @@ namespace Schloss
         {
             for (int i = _particles.Count - 1; i >= 0; i--)
             {
-                _safeDestroy(_particles[i].rend != null ? _particles[i].rend.sharedMaterial : null);
                 _safeDestroy(_particles[i].tr != null ? _particles[i].tr.gameObject : null);
             }
             _particles.Clear();
@@ -262,6 +295,11 @@ namespace Schloss
         {
             ClearParticles();
             _bubbles.Clear();
+            for (int i = 0; i < _kindMaterials.Length; i++)
+            {
+                _safeDestroy(_kindMaterials[i]);
+                _kindMaterials[i] = null;
+            }
             _safeDestroy(_starTex);
             _safeDestroy(_heartTex);
             _safeDestroy(_petalTex);

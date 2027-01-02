@@ -87,6 +87,15 @@ namespace Schloss
             _azVel = 0f;
         }
 
+        public float TargetDistance => _targetDistance;
+        public float MinDistance => _dollhouseMode ? 5.2f : 8.5f;
+        public float MaxDistance => _dollhouseMode ? 10.2f : 28.0f;
+
+        public void ApplyZoomDelta(float deltaDistance)
+        {
+            _targetDistance = Mathf.Clamp(_targetDistance + deltaDistance, MinDistance, MaxDistance);
+        }
+
         public void SnapImmediate()
         {
             AzimuthRad = _targetAzimuth;
@@ -259,8 +268,6 @@ namespace Schloss
         private void HandleTouchInput()
         {
             var touches = Touch.activeTouches;
-            float minDist = _dollhouseMode ? 5.2f : 8.5f;
-            float maxDist = _dollhouseMode ? 10.2f : 23.0f;
             if (touches.Count >= 2)
             {
                 _pointerDown = false;
@@ -269,7 +276,7 @@ namespace Schloss
                 if (_lastPinchDist > 1f && d > 1f)
                 {
                     float pinchSens = 8.5f / Mathf.Max(480f, Screen.height);
-                    _targetDistance = Mathf.Clamp(_targetDistance - (d - _lastPinchDist) * pinchSens, minDist, maxDist);
+                    ApplyZoomDelta(-(d - _lastPinchDist) * pinchSens);
                 }
                 _lastPinchDist = d;
                 return;
@@ -318,12 +325,10 @@ namespace Schloss
             var mouse = Mouse.current;
             if (mouse == null) return;
 
-            float minDist = _dollhouseMode ? 5.2f : 8.5f;
-            float maxDist = _dollhouseMode ? 10.2f : 23.0f;
             float scroll = mouse.scroll.ReadValue().y;
             if (Mathf.Abs(scroll) > 0.01f && !IsOverUi(-1))
             {
-                _targetDistance = Mathf.Clamp(_targetDistance - scroll * 0.01f, minDist, maxDist);
+                ApplyZoomDelta(-scroll * 0.01f);
             }
 
             if (mouse.leftButton.wasPressedThisFrame)

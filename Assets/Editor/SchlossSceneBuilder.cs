@@ -911,7 +911,30 @@ namespace Schloss.Editor
                 if (Vector3.Distance(beforeMove, afterMove) < 0.05f)
                     throw new Exception("VerifySceneRender FAIL: #16 MoveHeroDirect did not move hero");
 
-                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), smoothPath={smoothTestPath.Count}, westBridge={westBridgePath.Count}, treeColH={treeColH:F2}, sfxCache={cacheAfterSecond}, androidTV=true, tvBanner=320x180, dollhouseModels={requiredModels.Length}, sprites={requiredSprites.Length}, voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
+                // #18 checks: blocked MoveHeroDirect does not trigger walk-in-place, Island 3 maxDist >= 26, particle material pooling
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.RoseFountain, OutfitId.starter);
+                ctrl.PreviewPlaceHero(2f, 8f, 1);
+                ctrl.MoveHeroDirect(new Vector2(-1f, 0f), 0.15f);
+                if (ctrl.IsHeroMoving)
+                    throw new Exception("VerifySceneRender FAIL: #18 blocked MoveHeroDirect against void edge set IsHeroMoving=true");
+
+                ctrl.PreviewSetDioramaAndOutfit(DioramaId.CastleTower, OutfitId.starter);
+                var camRigComp = cam.GetComponent<DioramaCameraRig>();
+                if (camRigComp == null || camRigComp.MaxDistance < 26.0f)
+                    throw new Exception($"VerifySceneRender FAIL: #18 Island 3 world MaxDistance expected >= 26, got {camRigComp?.MaxDistance}");
+                camRigComp.ApplyZoomDelta(0.5f);
+                if (camRigComp.TargetDistance < 24.0f)
+                    throw new Exception($"VerifySceneRender FAIL: #18 Island 3 camera snapped inward to {camRigComp.TargetDistance:F2}");
+
+                ctrl.PreviewSpawnParticleShowcase();
+                int pCount1 = ctrl.ActiveParticleCount;
+                int pMats1 = ctrl.ParticleCachedMaterialCount;
+                ctrl.PreviewSpawnParticleShowcase();
+                int pMats2 = ctrl.ParticleCachedMaterialCount;
+                if (pCount1 < 20 || pMats1 < 1 || pMats1 > 4 || pMats2 != pMats1)
+                    throw new Exception($"VerifySceneRender FAIL: #18 particle material pooling broken (active={pCount1}, mats={pMats1}->{pMats2})");
+
+                Debug.Log($"[SchlossSceneBuilder] VerifySceneRender PASS: worldChildren={ctrl.WorldChildCount}, toys=(3,3,4), heroes=(Ansunet,Mathilda), smoothPath={smoothTestPath.Count}, westBridge={westBridgePath.Count}, treeColH={treeColH:F2}, sfxCache={cacheAfterSecond}, particleMats={pMats2}, camMaxDist={camRigComp.MaxDistance:F1}, androidTV=true, tvBanner=320x180, dollhouseModels={requiredModels.Length}, sprites={requiredSprites.Length}, voices=3x{requiredVoiceKeys.Length}+, PNGs written to Builds/.");
             }
             finally
             {

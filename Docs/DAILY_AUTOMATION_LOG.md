@@ -1,5 +1,25 @@
 # Daily Overnight Automation Log — *Das Schloss auf dem Berg*
 
+## 2027-01-02 — Fixed #18: Fix stuck direct-walk animation, tap-arrival PluckPatch parity, Island 3 camera maxDist snap, and particle material pooling
+
+- **Mode:** Mode A (selected oldest `priority:medium` open issue `#18`).
+- **Implemented:**
+  - **Direct-Walk Animation & Collectible Parity (`Assets/Scripts/DioramaGameController.cs`, `Assets/Scripts/CastleDollhouse3D.cs`):**
+    - Moved `_directMoveTimer = 0.12f` inside `if (moved)` in `DioramaGameController.MoveHeroDirect()` (and gated `_walkPhase` / `_directMoveTimer` on `moved` in `CastleDollhouse3D.MoveHeroDirect()`), plus cleared `_directMoveTimer` and `_pMoving` in `ClearWorld()` so pushing against a void edge or blocked tile never animates walking in place.
+    - Extracted `CollectNearbyAtHero(float roseDist, float chestDist, float pluckDist)` shared between `MoveHeroDirect()` and `UpdateCharacters()` tap-to-move waypoint arrival, adding elevation filtering (`Mathf.Abs(_pElev - ...) < 0.6f`) and `pluckPatches` collection parity on waypoint arrival.
+  - **Island 3 Camera `maxDist` Framing (`Assets/Scripts/DioramaCameraRig.cs`):**
+    - Added `MinDistance`, `MaxDistance` (`28.0f` in world mode, `>= 26.0f`), `TargetDistance`, and `ApplyZoomDelta()` shared by touch pinch and mouse scroll so Island 3's `24.0f` default framing no longer snaps inward to `23.0f`.
+  - **Particle Material Pooling (`Assets/Scripts/DioramaParticles.cs`):**
+    - Cached one shared `Material` per `ParticleKind` (at most 4 materials total across the session) in `_kindMaterials` and applied per-particle tint and alpha via a reusable `MaterialPropertyBlock` (`_BaseColor`, `_Color`), eliminating per-particle `new Material` and `Destroy` churn.
+  - **Automated Regression Checks (`Assets/Editor/SchlossSceneBuilder.cs`):**
+    - Added `#18` checks to `VerifySceneRender` verifying blocked `MoveHeroDirect` against a void edge keeps `IsHeroMoving == false`, Island 3 `MaxDistance >= 26.0f` without zoom snap, and particle showcase reuse keeps `ParticleCachedMaterialCount <= 4`.
+- **Verification & Gates:**
+  - **Independent Visual Critic (Baseline Regression Check):** Inspected freshly rendered `verify_i10_particles_showcase.png`, `verify_dollhouse_tea.png`, `verify_island3_castle_tower.png`, `verify_closeup_ansunet_hobbi.png`, and `verify_closeup_mathilda_owley.png`; confirmed clean particle alpha cutouts/colors with zero regressions and all canonical character designs passing.
+  - `SetupProjectAndBuildScene`: PASS (`Logs/daily-setup.log`)
+  - `VerifySceneRender`: PASS (`Logs/daily-verify.log`, `worldChildren=205`, `particleMats=4`, `camMaxDist=28.0`, `sfxCache=4`, `androidTV=true`, `tvBanner=320x180`, `sprites=16`)
+  - `VerifyCharactersAndFxRender`: PASS (`Logs/daily-verify-fx.log`, fresh `Builds/verify_i10_particles_showcase.png`)
+  - `BuildAndroidApk`: PASS (`Logs/daily-apk.log`, `Builds/DasSchlossAufDemBerg.apk`, `52,154,596` bytes)
+
 ## 2027-01-01 — Fixed #20: Fix Crown Finale double-modal overlap, muted celebrate voice, and portrait framing
 
 - **Mode:** Mode A (selected `priority:high` open issue `#20`).

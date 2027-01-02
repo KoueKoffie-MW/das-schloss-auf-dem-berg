@@ -177,6 +177,10 @@ namespace Schloss
         private float _castleCooldown;
         private bool _initialized;
 
+        public int ParticleCachedMaterialCount => _particles?.CachedMaterialCount ?? 0;
+        public int ActiveParticleCount => _particles?.ActiveParticleCount ?? 0;
+        public bool IsHeroMoving => _pMoving;
+
         public void InjectReferences(DioramaAudio audio, DioramaCameraRig camRig, Light sunLight, Camera mainCam)
         {
             _audio = audio;
@@ -1107,10 +1111,10 @@ namespace Schloss
 
             _pDirX = Mathf.Lerp(_pDirX, dir.x, Mathf.Clamp01(dt * 14f));
             _pDirZ = Mathf.Lerp(_pDirZ, dir.y, Mathf.Clamp01(dt * 14f));
-            _directMoveTimer = 0.12f;
 
             if (moved)
             {
+                _directMoveTimer = 0.12f;
                 _walkPhase += dt * 11f;
                 var surf = SurfaceAt(Mathf.RoundToInt(_px), Mathf.RoundToInt(_pz));
                 if (surf.HasValue) _pElev = Mathf.Lerp(_pElev, surf.Value.elev, Mathf.Clamp01(dt * 10f));
@@ -1122,17 +1126,23 @@ namespace Schloss
                     EmitHud();
                 }
 
-                foreach (var r in _data.roses)
-                    if (!r.collected && Mathf.Abs(_px - r.x) < 0.78f && Mathf.Abs(_pz - r.z) < 0.78f && Mathf.Abs(_pElev - r.elev) < 0.6f)
-                        CollectRose(r.id);
-                foreach (var c in _data.chests)
-                    if (!c.opened && Mathf.Abs(_px - c.x) < 0.85f && Mathf.Abs(_pz - c.z) < 0.85f && Mathf.Abs(_pElev - c.elev) < 0.6f)
-                        OpenChest(c.id);
-                foreach (var pl in _data.pluckPatches)
-                    if (!pl.plucked && Mathf.Abs(_px - pl.x) < 0.82f && Mathf.Abs(_pz - pl.z) < 0.82f && Mathf.Abs(_pElev - pl.elev) < 0.6f)
-                        PluckPatch(pl.id);
+                CollectNearbyAtHero(0.78f, 0.85f, 0.82f);
             }
             if (!Application.isPlaying) UpdateCharacters(0f);
+        }
+
+        private void CollectNearbyAtHero(float roseDist, float chestDist, float pluckDist)
+        {
+            if (_data == null) return;
+            foreach (var r in _data.roses)
+                if (!r.collected && Mathf.Abs(_px - r.x) < roseDist && Mathf.Abs(_pz - r.z) < roseDist && Mathf.Abs(_pElev - r.elev) < 0.6f)
+                    CollectRose(r.id);
+            foreach (var c in _data.chests)
+                if (!c.opened && Mathf.Abs(_px - c.x) < chestDist && Mathf.Abs(_pz - c.z) < chestDist && Mathf.Abs(_pElev - c.elev) < 0.6f)
+                    OpenChest(c.id);
+            foreach (var pl in _data.pluckPatches)
+                if (!pl.plucked && Mathf.Abs(_px - pl.x) < pluckDist && Mathf.Abs(_pz - pl.z) < pluckDist && Mathf.Abs(_pElev - pl.elev) < 0.6f)
+                    PluckPatch(pl.id);
         }
 
         public void TryInteractContext()
@@ -1453,6 +1463,8 @@ namespace Schloss
             _drops.Clear();
             _splashes.Clear();
             _waterfallRunMats.Clear();
+            _directMoveTimer = 0f;
+            _pMoving = false;
         }
 
         private void BuildDiorama(DioramaId id)
@@ -2645,12 +2657,7 @@ namespace Schloss
                     if (surf.HasValue) _pElev = surf.Value.elev;
                     _pMoving = _path.Count > 0;
 
-                    foreach (var r in _data.roses)
-                        if (!r.collected && Mathf.Abs(_px - r.x) < 0.72f && Mathf.Abs(_pz - r.z) < 0.72f)
-                            CollectRose(r.id);
-                    foreach (var c in _data.chests)
-                        if (!c.opened && Mathf.Abs(_px - c.x) < 0.72f && Mathf.Abs(_pz - c.z) < 0.72f)
-                            OpenChest(c.id);
+                    CollectNearbyAtHero(0.72f, 0.72f, 0.72f);
                     EmitHud();
                 }
                 else

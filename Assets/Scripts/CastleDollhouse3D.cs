@@ -151,11 +151,15 @@ namespace Schloss
             next = ResolveWalkPos(next, insideBedNow);
             if (!insideBedNow) _onBed = false;
             next.y = _onBed ? 0.56f : 0f;
+            bool moved = (next - _heroPos).sqrMagnitude > 1e-7f;
             _heroTarget = next;
             _heroPos = next;
             _heroDir = new Vector3(dir.x, 0f, dir.y);
-            _walkPhase += dt * 10f;
-            _directMoveTimer = 0.12f;
+            if (moved)
+            {
+                _walkPhase += dt * 10f;
+                _directMoveTimer = 0.12f;
+            }
         }
 
         private bool IsInsideBedFootprint(Vector3 p)
